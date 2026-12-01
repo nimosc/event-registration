@@ -194,7 +194,7 @@ async function handleInvoiceSubmit(req: NextRequest) {
     .filter(
       (inv) =>
         inv.submissionStatus === INVOICE_SUBMISSION_STATUS.PAYMENT_REQUEST &&
-        isPaymentRequestConsideredPaid(inv.date)
+        isPaymentRequestConsideredPaid(inv.date, new Date(), inv.submittedAt)
     )
     .map((inv) => (inv.name.split(" - ")[1] || inv.date).trim());
 

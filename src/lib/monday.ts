@@ -85,6 +85,8 @@ export interface MondaySubitem {
 export interface MondayItem {
   id: string;
   name: string;
+  /** רק כשהשאילתה מבקשת created_at */
+  created_at?: string;
   column_values: MondayColumnValue[];
   subitems?: MondaySubitem[];
 }
@@ -1818,6 +1820,8 @@ export interface InvoiceItemDto {
   fileStatus: string;
   /** URL של blob שממתין לצירוף (רק כשהצירוף נכשל) */
   pendingBlobUrl: string;
+  /** מתי נוצרה הרשומה ב-Monday (ISO) = מועד ההגשה; קובע איחור ומועד תשלום */
+  submittedAt: string;
 }
 
 export async function createInvoiceItem(params: {
@@ -2159,6 +2163,7 @@ function mapMondayItemToInvoiceDto(item: MondayItem): InvoiceItemDto {
     fileHash: getColumnValue(item, INVOICE_FILE_HASH_COLUMN_ID)?.text || "",
     fileStatus: getColumnValue(item, INVOICE_FILE_STATUS_COLUMN_ID)?.text || "",
     pendingBlobUrl: getColumnValue(item, INVOICE_PENDING_BLOB_COLUMN_ID)?.text || "",
+    submittedAt: item.created_at || "",
     orderIds: (() => {
       const textCol = getColumnValue(item, INVOICE_ORDER_IDS_COLUMN_ID)?.text || "";
       try {
@@ -2209,6 +2214,7 @@ export async function getInvoiceItemForArtist(
       items(ids: [${numericId}]) {
         id
         name
+        created_at
         column_values(ids: [${INVOICE_ITEM_COLUMN_IDS}]) {
           ${MONDAY_COLUMN_VALUE_FIELDS}
         }
@@ -2235,6 +2241,7 @@ export async function getArtistInvoices(artistId: string): Promise<InvoiceItemDt
           items {
             id
             name
+            created_at
             column_values(ids: [${INVOICE_ITEM_COLUMN_IDS}]) {
               ${MONDAY_COLUMN_VALUE_FIELDS}
             }

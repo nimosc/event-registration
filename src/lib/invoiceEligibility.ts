@@ -27,27 +27,80 @@ export function getLatestClosedMonthKey(now: Date = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-/** תנאי התשלום של המערכת: שוטף +60 מסוף חודש האירועים */
+/** תנאי התשלום של המערכת: שוטף +60 */
 export const PAYMENT_TERMS_DAYS = 60;
 
+/** הגשה בזמן = עד היום הזה (כולל) בחודש שאחרי חודש הפעילות */
+export const SUBMISSION_DEADLINE_DAY = 10;
+
+/** רגע (ISO) → YYYY-MM-DD לפי שעון ישראל; null אם לא תקין */
+export function israelDateKey(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  // en-CA מחזיר YYYY-MM-DD
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
+}
+
+/** מפתח חודש YYYY-MM → המועד האחרון להגשה בזמן (YYYY-MM-DD), ה-10 בחודש שאחריו */
+export function getSubmissionDeadlineDateKey(monthKey: string): string | null {
+  const match = parseInvoiceMonthKey(monthKey).match(/^(\d{4})-(\d{2})$/);
+  if (!match) return null;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  if (month < 1 || month > 12) return null;
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return `${nextYear}-${String(nextMonth).padStart(2, "0")}-${String(SUBMISSION_DEADLINE_DAY).padStart(2, "0")}`;
+}
+
 /**
- * שוטף +60: בקשת תשלום נחשבת ששולמה כשעברו 60 יום מסוף חודש האירועים.
- * מקבלת תאריך חשבונית (YYYY-MM-DD או מפתח חודש YYYY-MM).
+ * האם בקשת התשלום הוגשה באיחור (אחרי ה-10 בחודש שאחרי חודש הפעילות, שעון ישראל).
+ * בלי תאריך הגשה — נחשבת בזמן (התנהגות קודמת).
+ */
+export function isLateSubmission(invoiceDate: string, submittedAt?: string | null): boolean {
+  const submitted = israelDateKey(submittedAt);
+  const deadline = getSubmissionDeadlineDateKey(invoiceDate);
+  if (!submitted || !deadline) return false;
+  return submitted > deadline;
+}
+
+/**
+ * מועד התשלום של בקשת תשלום — שוטף +60 (הוחלט מול העמותה, TERA 2026-12-01):
+ * - הוגשה עד ה-10 בחודש שאחרי חודש הפעילות → 60 יום מסוף חודש הפעילות.
+ * - הוגשה אחרי זה (בכל גודל איחור) → 60 יום מסוף החודש שבו הוגשה.
+ * לדוגמה, פעילות בנובמבר: עד 10.12 → סוף ינואר; 12.12 → סוף פברואר; 15.2 → סוף אפריל.
+ * הקבוצה בלוח החשבוניות נשארת לפי חודש הפעילות — רק מועד התשלום זז.
+ */
+export function getPaymentDueDate(
+  invoiceDate: string,
+  submittedAt?: string | null
+): Date | null {
+  const activityMonth = parseInvoiceMonthKey(invoiceDate);
+  const baseMonth = isLateSubmission(invoiceDate, submittedAt)
+    ? parseInvoiceMonthKey(israelDateKey(submittedAt) || "")
+    : activityMonth;
+  const match = baseMonth.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return null;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  if (month < 1 || month > 12) return null;
+  // שוטף +60 = סוף החודש השני שאחרי חודש הבסיס (כמו בדוגמאות בנוהל: נובמבר → סוף ינואר).
+  // new Date(year, month + 2, 0) — היום האחרון של חודש הבסיס + 2
+  return new Date(year, month + PAYMENT_TERMS_DAYS / 30, 0);
+}
+
+/**
+ * שוטף +60: בקשת תשלום נחשבת ששולמה כשהגיע מועד התשלום שלה (getPaymentDueDate).
+ * מקבלת תאריך חשבונית (YYYY-MM-DD או מפתח חודש YYYY-MM) ואת רגע ההגשה, אם ידוע.
  */
 export function isPaymentRequestConsideredPaid(
   invoiceDate: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  submittedAt?: string | null
 ): boolean {
-  const monthKey = parseInvoiceMonthKey(invoiceDate);
-  const match = monthKey.match(/^(\d{4})-(\d{2})$/);
-  if (!match) return false;
-  const year = parseInt(match[1], 10);
-  const month = parseInt(match[2], 10);
-  if (month < 1 || month > 12) return false;
-  // new Date(year, month, 0) — היום האחרון של חודש האירועים
-  const paidFrom = new Date(year, month, 0);
-  paidFrom.setDate(paidFrom.getDate() + PAYMENT_TERMS_DAYS);
-  return now >= paidFrom;
+  const due = getPaymentDueDate(invoiceDate, submittedAt);
+  return due !== null && now >= due;
 }
 
 export function getInvoiceMonthSubmissionError(

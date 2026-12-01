@@ -12,7 +12,21 @@ import {
   isPaymentRequestConsideredPaid,
   INVOICE_MONTH_NOT_CLOSED_ERROR,
   parseInvoiceMonthKey,
+  getPaymentDueDate,
+  getSubmissionDeadlineDateKey,
+  isLateSubmission,
 } from "@/lib/invoiceEligibility";
+
+/** Date → DD.MM.YYYY */
+function formatDueDate(d: Date): string {
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+}
+
+/** YYYY-MM-DD → DD.MM.YYYY */
+function formatDateKey(key: string): string {
+  const [y, m, d] = key.split("-");
+  return `${d}.${m}.${y}`;
+}
 import {
   getFollowUpAccountingDocument,
   getInitialDocumentForTaxStatus,
@@ -60,6 +74,8 @@ interface InvoiceDto {
   orderIds: string[];
   submissionStatus: string;
   fileStatus?: string;
+  /** מתי הוגשה (ISO) — קובע איחור ומועד תשלום */
+  submittedAt?: string;
 }
 
 /** תשובת /api/invoices ו-/accounting-document */
@@ -502,14 +518,34 @@ export default function InvoicesClient({ user }: InvoicesClientProps) {
       invoices.filter(
         (inv) =>
           isAwaitingAccountingDocument(inv.submissionStatus) &&
-          isPaymentRequestConsideredPaid(inv.date)
+          isPaymentRequestConsideredPaid(inv.date, new Date(), inv.submittedAt)
       ),
     [invoices]
   );
   const hasOverduePaymentRequests = overduePaymentRequests.length > 0;
+  // בקשת התשלום של החודש הנבחר — מועד ההגשה שלה קובע את מועד התשלום (איחור אחרי ה-10)
+  const selectedMonthPaymentRequest = useMemo(
+    () =>
+      invoicesInSelectedMonth.find((inv) => isAwaitingAccountingDocument(inv.submissionStatus)) ??
+      pendingAccountingInvoiceForSelectedMonth,
+    [invoicesInSelectedMonth, pendingAccountingInvoiceForSelectedMonth]
+  );
   // האם התשלום על החודש הנבחר עצמו כבר בוצע לפי שוטף +60
   const selectedMonthConsideredPaid =
-    selectedMonth !== "all" && isPaymentRequestConsideredPaid(`${selectedMonth}-01`);
+    selectedMonth !== "all" &&
+    isPaymentRequestConsideredPaid(`${selectedMonth}-01`, new Date(), selectedMonthPaymentRequest?.submittedAt);
+  const selectedMonthDueDate =
+    selectedMonth !== "all"
+      ? getPaymentDueDate(`${selectedMonth}-01`, selectedMonthPaymentRequest?.submittedAt)
+      : null;
+  const selectedMonthSubmittedLate =
+    selectedMonth !== "all" && isLateSubmission(`${selectedMonth}-01`, selectedMonthPaymentRequest?.submittedAt);
+  // המועד האחרון להגשה בזמן לחודש הנבחר, ומה יקרה אם מגישים היום
+  const selectedMonthDeadline = selectedMonth !== "all" ? getSubmissionDeadlineDateKey(selectedMonth) : null;
+  const submittingTodayIsLate =
+    selectedMonth !== "all" && isLateSubmission(`${selectedMonth}-01`, new Date().toISOString());
+  const dueDateIfSubmittedToday =
+    selectedMonth !== "all" ? getPaymentDueDate(`${selectedMonth}-01`, new Date().toISOString()) : null;
 
   const { incomeBySubitemId } = useMemo(() => {
     const byId: Record<string, number> = {};
@@ -1223,6 +1259,19 @@ export default function InvoicesClient({ user }: InvoicesClientProps) {
                 {INVOICE_MONTH_NOT_CLOSED_ERROR}
               </p>
             )}
+            {(monthSubmitAvailable || showVoluntaryUpload) && selectedMonthDeadline && dueDateIfSubmittedToday && (
+              submittingTodayIsLate ? (
+                <p className="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  המועד להגשה בזמן לחודש זה עבר ({formatDateKey(selectedMonthDeadline)}). בקשה שתוגש היום תשולם
+                  בשוטף +60 מחודש ההגשה — עד {formatDueDate(dueDateIfSubmittedToday)}.
+                </p>
+              ) : (
+                <p className="mt-3 text-sm text-sky-800 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">
+                  הגשה עד {formatDateKey(selectedMonthDeadline)} תשולם עד {formatDueDate(dueDateIfSubmittedToday)} (שוטף +60).
+                  הגשה אחרי ה-10 תשולם בשוטף +60 מחודש ההגשה — כחודש מאוחר יותר.
+                </p>
+              )
+            )}
           </div>
         )}
 
@@ -1305,6 +1354,12 @@ export default function InvoicesClient({ user }: InvoicesClientProps) {
                   <p className="text-lg sm:text-xl font-bold text-emerald-900 leading-snug">
                     התקבלה בהצלחה בקשת התשלום לחודש {monthKeyToLabel(selectedMonth)}
                   </p>
+                  {selectedMonthDueDate && (
+                    <p className="mt-1.5 text-sm sm:text-base font-semibold text-emerald-900">
+                      התשלום צפוי עד {formatDueDate(selectedMonthDueDate)} (שוטף +60
+                      {selectedMonthSubmittedLate ? " מחודש ההגשה, כי הבקשה הוגשה אחרי ה-10" : " מסוף חודש הפעילות"}).
+                    </p>
+                  )}
                   <p className="mt-1.5 text-sm sm:text-base text-emerald-800 leading-relaxed">
                     לאחר קבלת התשלום, מוזמנים להעלות{" "}
                     <span className="font-semibold">{followUpAccountingDocument.fileLabel}</span> לחודש זה —
