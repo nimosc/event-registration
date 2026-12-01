@@ -47,6 +47,25 @@ export const INVOICE_FILE_HASH_COLUMN_ID = "text_mm7bb3jm";
 export const INVOICE_PENDING_BLOB_COLUMN_ID = "text_mm7b4e73";
 /** סטטוס קובץ: מצורף / קובץ חסר */
 export const INVOICE_FILE_STATUS_COLUMN_ID = "color_mm7bg02t";
+/** "חודש פעילות" (לשעבר "תאריך"): ה-1 בחודש הפעילות — המערכת מזהה ממנו את חודש הבקשה */
+export const INVOICE_ACTIVITY_MONTH_COLUMN_ID = "date";
+/** "מועד הגשה": היום שבו הוגשה בקשת התשלום (שעון ישראל) */
+export const INVOICE_SUBMITTED_DATE_COLUMN_ID = "date_mm9m97v6";
+/** "תאריכי אירועים": תאריכי האירועים שבבקשה, DD.MM.YYYY מופרדים בפסיק */
+export const INVOICE_EVENT_DATES_COLUMN_ID = "text_mm9mee2z";
+
+/** תאריכי אירועים (YYYY-MM-DD) → "03.11.2026, 17.11.2026" — ממוין, בלי כפילויות */
+export function formatInvoiceEventDates(dates: string[]): string {
+  return [...new Set(dates.map((d) => d.trim().slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))]
+    .sort()
+    .map((d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`)
+    .join(", ");
+}
+
+/** היום לפי שעון ישראל, YYYY-MM-DD */
+function israelToday(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
+}
 export const INVOICE_FILE_STATUS = {
   ATTACHED: "מצורף",
   MISSING: "קובץ חסר",
@@ -1154,7 +1173,7 @@ function toDateOnlyKey(input: string): string {
   return `${match[1]}-${match[2]}-${match[3]}`;
 }
 
-function parseMondayDateValue(value: string | null | undefined): string {
+export function parseMondayDateValue(value: string | null | undefined): string {
   if (!value) return "";
   try {
     const parsed = JSON.parse(value) as { date?: string };
@@ -1840,6 +1859,8 @@ export async function createInvoiceItem(params: {
   amountNote: string;      // explanation if amount differs
   description: string;     // invoice description / details
   eventDate: string;
+  /** תאריכי כל האירועים בבקשה (YYYY-MM-DD) → עמודת "תאריכי אירועים" */
+  eventDates?: string[];
   monthLabel: string;
   monthKey: string;
   submissionStatus?: string;
@@ -1859,7 +1880,10 @@ export async function createInvoiceItem(params: {
     monthKeyToInvoiceGroupTitle(params.monthKey) != null
       ? `${params.monthKey.trim()}-01`
       : params.eventDate;
-  if (invoiceDate) colValues["date"] = { date: invoiceDate };
+  if (invoiceDate) colValues[INVOICE_ACTIVITY_MONTH_COLUMN_ID] = { date: invoiceDate };
+  colValues[INVOICE_SUBMITTED_DATE_COLUMN_ID] = { date: israelToday() };
+  const eventDatesText = formatInvoiceEventDates(params.eventDates ?? []);
+  if (eventDatesText) colValues[INVOICE_EVENT_DATES_COLUMN_ID] = eventDatesText;
   // 0 נכתב במפורש (הגשה ידנית — אין סכום מחושב); רק null/undefined מדולגים
   if (params.amount != null) colValues[INVOICE_AMOUNT_EXPECTED_COLUMN_ID] = params.amount;
   if (params.extractedAmount != null) colValues[INVOICE_AMOUNT_EXTRACTED_COLUMN_ID] = params.extractedAmount;

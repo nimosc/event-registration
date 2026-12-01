@@ -29,6 +29,7 @@ import {
   markSubitemsInvoiceSubmitted,
   INVOICE_ACCOUNTING_FILE_COLUMN_ID,
   INVOICE_PAYMENT_REQUEST_FILE_COLUMN_ID,
+  parseMondayDateValue,
 } from "@/lib/monday";
 import {
   canSubmitInvoice,
@@ -202,6 +203,8 @@ async function handleInvoiceSubmit(req: NextRequest) {
   let resolvedSubitemIds = subitemIds;
   let resolvedDescription = description;
   let resolvedEventDate = eventDate;
+  /** תאריכי האירועים שבבקשה → עמודת "תאריכי אירועים" (הגשה ידנית: אין) */
+  let resolvedEventDates: string[] = [];
   let resolvedAmount = amount;
   let resolvedActualAmount = actualAmount;
 
@@ -281,6 +284,13 @@ async function handleInvoiceSubmit(req: NextRequest) {
         }
       }
     }
+
+    resolvedEventDates = orders
+      .filter((order) => eligibleOrderIds.has(order.id))
+      .map((order) => {
+        const dateCol = order.column_values.find((cv) => cv.id === "date_mm18mqn2");
+        return parseMondayDateValue(dateCol?.value) || dateCol?.text || "";
+      });
 
     const notEligibleOrders = orderIds.filter((id) => !eligibleOrderIds.has(id));
     if (notEligibleOrders.length > 0) {
@@ -368,6 +378,7 @@ async function handleInvoiceSubmit(req: NextRequest) {
       : normalizedAmountNote,
     description: resolvedDescription,
     eventDate: resolvedEventDate,
+    eventDates: resolvedEventDates,
     monthLabel,
     monthKey,
     submissionStatus: documentConfig.submissionStatus,
