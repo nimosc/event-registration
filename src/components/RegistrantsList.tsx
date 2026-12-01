@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  CANCELLATION_DESCRIPTIONS,
+  CANCELLATION_LABELS,
+  CANCELLATION_TIERS,
+  cancellationTierOf,
+  type CancellationTier,
+} from "@/lib/cancellation";
 
 export interface Registrant {
   id: string;
@@ -20,6 +27,8 @@ interface RegistrantsListProps {
   registrants: Registrant[];
   statusMode: StatusMode;
   onConfirm: (subitemId: string, action: "confirm" | "reject", force?: boolean) => Promise<void>;
+  /** ביטול השתתפות לפי מדיניות הביטולים (רק באישור הגעה) */
+  onCancel?: (subitemId: string, tier: CancellationTier) => Promise<void>;
 }
 
 function AttendanceBadge({ status }: { status: string }) {
@@ -35,10 +44,16 @@ function AttendanceBadge({ status }: { status: string }) {
   const colorMap: Record<string, string> = {
     "מאושר": "bg-emerald-50 text-emerald-700 border-emerald-200",
     "נדחה": "bg-red-50 text-red-600 border-red-200",
+    [CANCELLATION_LABELS.paid400]: "bg-violet-50 text-violet-700 border-violet-200",
+    [CANCELLATION_LABELS.full]: "bg-violet-50 text-violet-700 border-violet-200",
+    [CANCELLATION_LABELS.none]: "bg-gray-100 text-gray-600 border-gray-300",
   };
   const dotMap: Record<string, string> = {
     "מאושר": "bg-emerald-500",
     "נדחה": "bg-red-500",
+    [CANCELLATION_LABELS.paid400]: "bg-violet-500",
+    [CANCELLATION_LABELS.full]: "bg-violet-500",
+    [CANCELLATION_LABELS.none]: "bg-gray-400",
   };
 
   return (
@@ -52,11 +67,13 @@ function AttendanceBadge({ status }: { status: string }) {
 interface RegistrantRowProps {
   registrant: Registrant;
   onAction: (action: "confirm" | "reject", force?: boolean) => Promise<void>;
+  onCancel?: (tier: CancellationTier) => Promise<void>;
   statusMode: StatusMode;
 }
 
-function RegistrantRow({ registrant, onAction, statusMode }: RegistrantRowProps) {
-  const [loading, setLoading] = useState<"confirm" | "reject" | null>(null);
+function RegistrantRow({ registrant, onAction, onCancel, statusMode }: RegistrantRowProps) {
+  const [loading, setLoading] = useState<"confirm" | "reject" | "cancel" | null>(null);
+  const [cancelMenuOpen, setCancelMenuOpen] = useState(false);
   const getCurrentValue = () =>
     statusMode === "candidacy" ? registrant.candidacyStatus ?? "" : registrant.attendanceStatus;
   const [currentStatus, setCurrentStatus] = useState(getCurrentValue);
@@ -68,6 +85,20 @@ function RegistrantRow({ registrant, onAction, statusMode }: RegistrantRowProps)
     setCurrentStatus(getCurrentValue());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusMode, registrant.attendanceStatus, registrant.candidacyStatus]);
+
+  async function handleCancel(tier: CancellationTier) {
+    if (!onCancel) return;
+    setCancelMenuOpen(false);
+    setLoading("cancel");
+    try {
+      await onCancel(tier);
+      setCurrentStatus(CANCELLATION_LABELS[tier]);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "שגיאה בביטול");
+    } finally {
+      setLoading(null);
+    }
+  }
 
   async function handleAction(action: "confirm" | "reject", force?: boolean) {
     setLoading(action);
@@ -169,6 +200,46 @@ function RegistrantRow({ registrant, onAction, statusMode }: RegistrantRowProps)
             )}
           </button>
 
+          {statusMode === "arrival" && onCancel && (
+            <div className="relative">
+              <button
+                onClick={() => setCancelMenuOpen((v) => !v)}
+                disabled={!!loading}
+                title="ביטול לפי מדיניות הביטולים"
+                className="p-1.5 rounded-lg text-violet-600 hover:bg-violet-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {loading === "cancel" ? (
+                  <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                ) : (
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <circle cx="12" cy="12" r="9" strokeWidth={2} />
+                    <path strokeLinecap="round" strokeWidth={2} d="M5.6 5.6l12.8 12.8" />
+                  </svg>
+                )}
+              </button>
+              {cancelMenuOpen && (
+                <div className="absolute left-0 top-full mt-1 z-20 w-64 rounded-xl border border-gray-200 bg-white shadow-lg p-1.5">
+                  <p className="px-2 pt-1 pb-1.5 text-[11px] font-medium text-gray-500">ביטול השתתפות — לפי מדיניות הביטולים</p>
+                  {CANCELLATION_TIERS.map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => handleCancel(tier)}
+                      disabled={cancellationTierOf(currentStatus) === tier}
+                      className="w-full text-right rounded-lg px-2 py-1.5 hover:bg-violet-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <span className="block text-xs font-semibold text-gray-900">{CANCELLATION_LABELS[tier]}</span>
+                      <span className="block text-[11px] text-gray-500">{CANCELLATION_DESCRIPTIONS[tier]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             onClick={() => handleAction("reject")}
             disabled={!!loading || currentStatus === "נדחה"}
@@ -216,6 +287,7 @@ export default function RegistrantsList({
   registrants,
   statusMode,
   onConfirm,
+  onCancel,
 }: RegistrantsListProps) {
   if (registrants.length === 0) {
     return (
@@ -232,6 +304,7 @@ export default function RegistrantsList({
           key={registrant.id}
           registrant={registrant}
           onAction={(action, force) => onConfirm(registrant.id, action, force)}
+          onCancel={onCancel ? (tier) => onCancel(registrant.id, tier) : undefined}
           statusMode={statusMode}
         />
       ))}

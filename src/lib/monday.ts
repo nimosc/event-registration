@@ -211,7 +211,7 @@ export function parseDropdownLabel(value: string | null | undefined): string {
 }
 
 // Monday attendance column values (observed from board) are:
-//   "הגיע" / "לא הגיע"
+//   "הגיע" / "לא הגיע", ובנוסף תוויות ביטול (src/lib/cancellation.ts) שעוברות כמו שהן
 // The UI in this app uses:
 //   "מאושר" / "נדחה"
 export function mapMondayAttendanceToInternal(
@@ -1648,20 +1648,13 @@ export async function updateAttendanceConfirmation(
   label: string
 ): Promise<void> {
   const mondayLabel = mapInternalAttendanceToMonday(label);
-  const query = `
-    mutation {
-      change_column_value(
-        board_id: ${BOARDS.SUBITEMS},
-        item_id: ${subitemId},
-        column_id: "color_mm18bjdk",
-        value: ${JSON.stringify(JSON.stringify({ label: mondayLabel }))}
-      ) {
-        id
-      }
-    }
-  `;
-
-  await mondayQuery(query);
+  // create_labels_if_missing: תוויות הביטול ("בוטל - 400 ₪" וכו') לא קיימות מראש בעמודה.
+  await mondayQuery(
+    `mutation ($b: ID!, $i: ID!, $v: JSON!) {
+      change_multiple_column_values(board_id: $b, item_id: $i, column_values: $v, create_labels_if_missing: true) { id }
+    }`,
+    { b: String(BOARDS.SUBITEMS), i: subitemId, v: JSON.stringify({ color_mm18bjdk: { label: mondayLabel } }) }
+  );
 }
 
 // ─── Mutation: Update candidacy confirmation ────────────────────────────────

@@ -67,10 +67,16 @@ function StatusBadge({ status, type }: { status: string; type: "attendance" | "c
   const map: Record<string, string> = {
     מאושר: approvedColor,
     נדחה: "bg-red-50 text-red-600 border-red-200",
+    "בוטל - 400 ₪": "bg-violet-50 text-violet-700 border-violet-200",
+    "בוטל - תשלום מלא": "bg-violet-50 text-violet-700 border-violet-200",
+    "בוטל - ללא תשלום": "bg-gray-100 text-gray-600 border-gray-300",
   };
   const dotMap: Record<string, string> = {
     מאושר: approvedDot,
     נדחה: "bg-red-500",
+    "בוטל - 400 ₪": "bg-violet-500",
+    "בוטל - תשלום מלא": "bg-violet-500",
+    "בוטל - ללא תשלום": "bg-gray-400",
   };
 
   return (

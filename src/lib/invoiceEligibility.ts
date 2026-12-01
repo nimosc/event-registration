@@ -1,3 +1,4 @@
+import { isCancelledAttendance, isPaidCancellation } from "./cancellation";
 import { isSubitemInvoiceBlocked } from "@/lib/invoiceDocuments";
 
 export const INVOICE_MONTH_NOT_CLOSED_ERROR =
@@ -92,6 +93,8 @@ export function isInvoiceStatusEligible(input: InvoiceEligibilityInput): boolean
 
   if (candidacyStatus !== "מאושר") return false;
   if (attendanceStatus === "נדחה") return false;
+  // ביטול בתשלום (400 ₪ / מלא) — זכאי לחשבונית; ביטול ללא תשלום — לא
+  if (isCancelledAttendance(attendanceStatus)) return isPaidCancellation(attendanceStatus);
 
   return attendanceStatus === "" || attendanceStatus === "מאושר";
 }

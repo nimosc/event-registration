@@ -6,6 +6,14 @@ import * as XLSX from "xlsx";
 import NavBar from "@/components/NavBar";
 import RegistrantsList, { Registrant } from "@/components/RegistrantsList";
 import { SessionUser } from "@/lib/auth";
+import {
+  CANCELLATION_DESCRIPTIONS,
+  CANCELLATION_LABELS,
+  CANCELLATION_TIERS,
+  isCancelledAttendance,
+  suggestCancellationTier,
+  type CancellationTier,
+} from "@/lib/cancellation";
 
 const HEBREW_MONTHS: Record<number, string> = {
   1: "ינואר", 2: "פברואר", 3: "מרץ", 4: "אפריל",
@@ -101,7 +109,8 @@ function countPendingByRole(
       return (
         isCandidacyApproved(s.candidacyStatus) &&
         s.attendanceStatus !== "מאושר" &&
-        s.attendanceStatus !== "נדחה"
+        s.attendanceStatus !== "נדחה" &&
+        !isCancelledAttendance(s.attendanceStatus)
       );
     }
     return (
@@ -618,11 +627,13 @@ function AssignArtistControls({
 function OrderAccordion({
   order,
   onConfirm,
+  onCancelRegistration,
   onRegistrationToggle,
   statusMode,
   onRefresh,
 }: {
   order: AdminOrder;
+  onCancelRegistration: (orderId: string, subitemId: string, tier: CancellationTier) => Promise<void>;
   statusMode: "candidacy" | "arrival";
   onRefresh: () => Promise<void>;
   onRegistrationToggle: (orderId: string, open: boolean) => Promise<void>;
@@ -638,11 +649,14 @@ function OrderAccordion({
   const [downloading, setDownloading] = useState(false);
   const [togglingRegistration, setTogglingRegistration] = useState(false);
   const [confirmRegistrationToggle, setConfirmRegistrationToggle] = useState(false);
+  const [cancelEventOpen, setCancelEventOpen] = useState(false);
+  const [cancelEventTier, setCancelEventTier] = useState<CancellationTier>("none");
+  const [cancellingEvent, setCancellingEvent] = useState(false);
   const [categoryView, setCategoryView] = useState<CategoryView>("all");
   const titleParts = [order.location, formatDateDDMMYYYY(order.date)].filter(Boolean);
   const orderTitle = titleParts.length > 0 ? titleParts.join(" | ") : order.name;
   const isRegistrationClosed = order.status === "הסתיים השיבוץ";
-  const isCancelled = order.status === "בוטל";
+  const isCancelled = order.status.includes("בוטל");
 
   async function handleDownloadExcel(e: React.MouseEvent) {
     e.stopPropagation();
@@ -692,6 +706,46 @@ function OrderAccordion({
       alert("שגיאה בהורדת האקסל: " + (err instanceof Error ? err.message : "שגיאה לא ידועה"));
     } finally {
       setDownloading(false);
+    }
+  }
+
+  const approvedForCancel = order.subitems.filter((s) => isCandidacyApproved(s.candidacyStatus)).length;
+  // ביטול אירוע: לאירועים עתידיים, ועד שבוע אחרי — כדי לתעד גם ביטול של הרגע האחרון בדיעבד
+  const canCancelEvent = (() => {
+    if (isCancelled) return false;
+    const d = parseDateOnly(order.date);
+    if (!d) return true;
+    const weekAgo = new Date();
+    weekAgo.setHours(0, 0, 0, 0);
+    weekAgo.setDate(weekAgo.getDate() - 7);
+    return d >= weekAgo;
+  })();
+  const cancelSuggestion = suggestCancellationTier(order.date, order.activityHours);
+
+  function openCancelEvent(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (cancellingEvent || isCancelled) return;
+    setCancelEventTier(cancelSuggestion?.tier ?? "none");
+    setCancelEventOpen(true);
+  }
+
+  async function confirmCancelEvent() {
+    if (cancellingEvent) return;
+    setCancellingEvent(true);
+    try {
+      const res = await fetch("/api/admin/cancel-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id, tier: cancelEventTier }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `שגיאת שרת (${res.status})`);
+      setCancelEventOpen(false);
+      await onRefresh();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "שגיאה בביטול האירוע");
+    } finally {
+      setCancellingEvent(false);
     }
   }
 
@@ -906,6 +960,20 @@ function OrderAccordion({
                 {isRegistrationClosed ? "פתח הרשמה" : "סגור הרשמה"}
               </button>
             )}
+            {canCancelEvent && (
+              <button
+                onClick={openCancelEvent}
+                disabled={cancellingEvent}
+                title="ביטול האירוע לפי מדיניות הביטולים"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100 transition-colors disabled:opacity-50"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <circle cx="12" cy="12" r="9" strokeWidth={2} />
+                  <path strokeLinecap="round" strokeWidth={2} d="M5.6 5.6l12.8 12.8" />
+                </svg>
+                ביטול אירוע
+              </button>
+            )}
             <button
               onClick={handleDownloadExcel}
               disabled={downloading}
@@ -956,7 +1024,77 @@ function OrderAccordion({
             registrants={registrants}
             statusMode={statusMode}
             onConfirm={(subitemId, action, force) => onConfirm(order.id, subitemId, action, statusMode, force)}
+            onCancel={(subitemId, tier) => onCancelRegistration(order.id, subitemId, tier)}
           />
+        </div>
+      )}
+
+      {cancelEventOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+          onClick={() => !cancellingEvent && setCancelEventOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-gray-200 p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h4 className="text-base font-semibold text-gray-900 mb-1">ביטול האירוע</h4>
+            <p className="text-sm text-gray-600 mb-4">
+              {orderTitle}
+              {cancelSuggestion && (
+                <span className="block text-xs text-gray-500 mt-1">
+                  {cancelSuggestion.hoursUntilStart > 0
+                    ? `נותרו כ-${Math.round(cancelSuggestion.hoursUntilStart)} שעות עד תחילת האירוע — הסוג סומן בהתאם, ניתן לשנות.`
+                    : "מועד תחילת האירוע כבר עבר — הסוג סומן בהתאם, ניתן לשנות."}
+                </span>
+              )}
+            </p>
+            <div className="space-y-2 mb-4">
+              {CANCELLATION_TIERS.map((tier) => (
+                <label
+                  key={tier}
+                  className={`flex items-start gap-2.5 rounded-xl border px-3 py-2.5 cursor-pointer transition-colors ${
+                    cancelEventTier === tier ? "border-violet-300 bg-violet-50" : "border-gray-200 hover:bg-gray-50"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`cancel-tier-${order.id}`}
+                    className="mt-1"
+                    checked={cancelEventTier === tier}
+                    onChange={() => setCancelEventTier(tier)}
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold text-gray-900">{CANCELLATION_LABELS[tier]}</span>
+                    <span className="block text-xs text-gray-500">{CANCELLATION_DESCRIPTIONS[tier]}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mb-5">
+              {approvedForCancel > 0
+                ? `${approvedForCancel} מאושרים (אומנים ו-ODT) יסומנו "${CANCELLATION_LABELS[cancelEventTier]}", וההזמנה תעבור ל"אירוע בוטל".`
+                : 'אין מאושרים באירוע. ההזמנה תעבור ל"אירוע בוטל".'}
+            </p>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setCancelEventOpen(false)}
+                disabled={cancellingEvent}
+                className="btn-secondary text-sm disabled:opacity-50"
+              >
+                חזרה
+              </button>
+              <button
+                type="button"
+                onClick={confirmCancelEvent}
+                disabled={cancellingEvent}
+                className="text-sm disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2 rounded-xl font-medium text-white bg-violet-600 hover:bg-violet-700 transition-colors"
+              >
+                {cancellingEvent ? "מבטל..." : "בטל את האירוע"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1108,7 +1246,7 @@ function hasPendingConfirmation(
     if (mode === "arrival") {
       if (!isCandidacyApproved(s.candidacyStatus)) return false;
       const cur = s.attendanceStatus;
-      return cur !== "מאושר" && cur !== "נדחה";
+      return cur !== "מאושר" && cur !== "נדחה" && !isCancelledAttendance(cur);
     }
     const cur = s.candidacyStatus ?? "";
     if (s.hasCandidacyDateConflict) return false;
@@ -1210,6 +1348,24 @@ export default function AdminClient({ user }: AdminClientProps) {
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
+
+  async function handleCancelRegistration(orderId: string, subitemId: string, tier: CancellationTier) {
+    const res = await fetch("/api/admin/confirm", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderId, subitemId, action: "cancel", mode: "arrival", tier }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `שגיאת שרת (${res.status})`);
+    const label = CANCELLATION_LABELS[tier];
+    setOrders((prev) =>
+      prev.map((order) =>
+        order.id !== orderId
+          ? order
+          : { ...order, subitems: order.subitems.map((s) => (s.id === subitemId ? { ...s, attendanceStatus: label } : s)) }
+      )
+    );
+  }
 
   async function handleConfirm(
     orderId: string,
@@ -1465,6 +1621,7 @@ export default function AdminClient({ user }: AdminClientProps) {
                 order={order}
                 onConfirm={handleConfirm}
                 onRegistrationToggle={handleRegistrationToggle}
+                onCancelRegistration={handleCancelRegistration}
                 statusMode={statusMode}
                 onRefresh={fetchOrders}
               />

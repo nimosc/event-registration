@@ -26,6 +26,7 @@ import { invoiceAmountsMatch, validateExtractedAgainstExpected } from "@/lib/inv
 import { prepareInvoiceFile, FileTooLargeError } from "@/lib/prepareInvoiceFile";
 import { uploadInvoiceFileToBlob, describeUploadError } from "@/lib/blobClient";
 import { postJson } from "@/lib/postJson";
+import { CANCELLATION_LABELS, cancellationTierOf, payoutForAttendance } from "@/lib/cancellation";
 
 interface Registration {
   orderId: string;
@@ -206,10 +207,16 @@ function AttendanceBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
     מאושר: "bg-emerald-50 text-emerald-700 border-emerald-200",
     נדחה: "bg-red-50 text-red-600 border-red-200",
+    [CANCELLATION_LABELS.paid400]: "bg-violet-50 text-violet-700 border-violet-200",
+    [CANCELLATION_LABELS.full]: "bg-violet-50 text-violet-700 border-violet-200",
+    [CANCELLATION_LABELS.none]: "bg-gray-100 text-gray-600 border-gray-300",
   };
   const dotMap: Record<string, string> = {
     מאושר: "bg-emerald-500",
     נדחה: "bg-red-500",
+    [CANCELLATION_LABELS.paid400]: "bg-violet-500",
+    [CANCELLATION_LABELS.full]: "bg-violet-500",
+    [CANCELLATION_LABELS.none]: "bg-gray-400",
   };
   return (
     <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${map[status] || "bg-gray-50 text-gray-600 border-gray-200"}`}>
@@ -510,7 +517,8 @@ export default function InvoicesClient({ user }: InvoicesClientProps) {
 
     const perActivity = artistStatus === "פטור" ? PAY_PATUR : PAY_MORESH;
     for (const reg of filtered) {
-      byId[reg.subitemId] = perActivity;
+      // ביטול לפי מדיניות: 400 ₪ / מלא / 0 (src/lib/cancellation.ts)
+      byId[reg.subitemId] = payoutForAttendance(reg.attendanceStatus, perActivity);
     }
     return { incomeBySubitemId: byId };
   }, [filtered, artistStatus]);
@@ -1695,7 +1703,8 @@ export default function InvoicesClient({ user }: InvoicesClientProps) {
                       const alreadyInvoiced = resolveInvoiceForRegistration(reg, invoices) !== null;
                       const selected = monthSelectedOrderIds.has(reg.orderId);
                       const amount = selectedIncomeBySubitemId[reg.subitemId] ?? 0;
-                      const requiresClaim = reg.attendanceStatus !== "מאושר";
+                      const cancelTier = cancellationTierOf(reg.attendanceStatus);
+                      const requiresClaim = !cancelTier && reg.attendanceStatus !== "מאושר";
                       return (
                         <li key={reg.subitemId} className={`flex items-center gap-3 px-4 py-3 ${alreadyInvoiced ? "bg-green-50" : selected ? "bg-white" : "bg-gray-50"}`}>
                           <input
@@ -1719,6 +1728,11 @@ export default function InvoicesClient({ user }: InvoicesClientProps) {
                               {!alreadyInvoiced && requiresClaim && (
                                 <span className="mr-2 inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
                                   הצהרה: נכחתי באירוע
+                                </span>
+                              )}
+                              {cancelTier && (
+                                <span className="mr-2 inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
+                                  פיצוי ביטול
                                 </span>
                               )}
                             </span>

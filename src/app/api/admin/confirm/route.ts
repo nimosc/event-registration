@@ -8,6 +8,7 @@ import {
 } from "@/lib/monday";
 import { getSession, isAdmin } from "@/lib/auth";
 import { postJsonWebhookOrLog } from "@/lib/webhook";
+import { CANCELLATION_LABELS, isCancellationTier } from "@/lib/cancellation";
 
 export async function PATCH(request: NextRequest) {
   try {
@@ -21,10 +22,12 @@ export async function PATCH(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { orderId, subitemId, action, mode, force } = body as {
+    const { orderId, subitemId, action, mode, force, tier } = body as {
       orderId: string;
       subitemId: string;
-      action: "confirm" | "reject";
+      /** cancel = ביטול השתתפות לפי מדיניות הביטולים (רק באישור הגעה) */
+      action: "confirm" | "reject" | "cancel";
+      tier?: string;
       mode: "candidacy" | "arrival";
       /** מנהל אישר במפורש למרות התנגשות תאריך (אחרי אזהרה) */
       force?: boolean;
@@ -35,6 +38,16 @@ export async function PATCH(request: NextRequest) {
         { error: "מזהה הזמנה, תת-פריט או פעולה חסרה" },
         { status: 400 }
       );
+    }
+
+    if (action === "cancel") {
+      if (mode !== "arrival" || !isCancellationTier(tier)) {
+        return NextResponse.json({ error: "ביטול אפשרי רק באישור הגעה, עם סוג ביטול תקין" }, { status: 400 });
+      }
+      const label = CANCELLATION_LABELS[tier];
+      await updateAttendanceConfirmation(subitemId, label);
+      console.log(`[admin/confirm] cancellation by ${session.name}: order ${orderId}, subitem ${subitemId} → ${label}`);
+      return NextResponse.json({ success: true, mode, label });
     }
 
     if (action !== "confirm" && action !== "reject") {
