@@ -1,12 +1,15 @@
 /**
  * מדיניות ביטולים — פיצוי לאומנים ול-ODT כשעמותת נשימה מבטלת.
  *
- * הוחלט מול הלקוח (TERA, 2026-12-01):
+ * לפי נוהל העמותה (פורסם לאמנים 2026-12-01; חל על ביטולים מעכשיו):
  * - מי מבטל: העמותה (ביטול האירוע כולו, או ביטול השתתפות של אומן בודד).
- * - ביטול 48 עד 24 שעות לפני האירוע: 400 ₪.
- * - ביטול ב-24 השעות האחרונות: תשלום מלא (כמו הופעה רגילה).
+ * - ביטול ביום הפעילות עצמו: תשלום מלא (כמו הופעה רגילה).
+ * - ביטול בתוך 48 השעות שלפני הפעילות (לא ביום הפעילות): 400 ₪.
  * - ביטול מוקדם יותר מ-48 שעות: ללא תשלום.
  * - 400 ₪ זהה לעוסק פטור ולעוסק מורשה, וחל גם על ODT.
+ *
+ * הדרגה נשמרת כסטטוס על ההרשמה ברגע הביטול, ולכן ביטולים קודמים (שנקבעו לפי הכלל הקודם:
+ * 24 השעות האחרונות = תשלום מלא) לא משתנים. הכלל כאן רק מציע דרגה לביטול חדש.
  *
  * הסטטוס נשמר בעמודת "אישור הגעה" של ההרשמה (color_mm18bjdk) לצד "הגיע"/"לא הגיע",
  * והתווית ב-Monday היא גם הערך הפנימי (מיפוי passthrough).
@@ -25,8 +28,8 @@ export const CANCELLATION_LABELS: Record<CancellationTier, string> = {
 };
 
 export const CANCELLATION_DESCRIPTIONS: Record<CancellationTier, string> = {
-  paid400: "בוטל 48 עד 24 שעות לפני האירוע",
-  full: "בוטל ב-24 השעות האחרונות לפני האירוע",
+  paid400: "בוטל עד 48 שעות לפני האירוע",
+  full: "בוטל ביום האירוע",
   none: "בוטל יותר מ-48 שעות לפני האירוע",
 };
 
@@ -97,7 +100,10 @@ export function suggestCancellationTier(
     start.m
   );
   const hoursUntilStart = (startsAt.getTime() - now.getTime()) / 3_600_000;
-  const tier: CancellationTier =
-    hoursUntilStart > 48 ? "none" : hoursUntilStart > 24 ? "paid400" : "full";
+  // ביום האירוע עצמו (או אחריו) — תשלום מלא; עד 48 שעות לפני — 400 ₪; מוקדם יותר — ללא תשלום
+  const isEventDayOrLater =
+    now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate() >=
+    Number(dateMatch[1]) * 10000 + Number(dateMatch[2]) * 100 + Number(dateMatch[3]);
+  const tier: CancellationTier = isEventDayOrLater ? "full" : hoursUntilStart > 48 ? "none" : "paid400";
   return { tier, hoursUntilStart };
 }
