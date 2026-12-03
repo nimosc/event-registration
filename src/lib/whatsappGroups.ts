@@ -7,7 +7,7 @@
  * - בדיקה כל שעה בשעות היום: מי באמת בקבוצה, ספירה בהזמנה, ואישור הגעה אוטומטי:
  *   בקבוצה בבדיקה של ערב האירוע (21:00) → "הגיע", אחרת "לא הגיע". יציאה אחרי האירוע לא משנה.
  *
- * הכל מאחורי WHATSAPP_GROUPS_MODE=on. כבוי → האפליקציה לא נוגעת בוואטסאפ ו-Make ממשיך כרגיל.
+ * הכל מאחורי מתג (כבוי / בדיקה / פעיל) שנשמר בסופאבייס. כבוי → האפליקציה לא נוגעת בוואטסאפ ו-Make ממשיך כרגיל.
  * מאנדיי הוא מקור האמת לסטטוסים; סופאבייס שומר לוג ומצב עזר (group_presence).
  */
 
@@ -35,7 +35,14 @@ import {
   setGroupAdmin,
   setGroupPictureFromUrl,
 } from "@/lib/greenApi";
-import { getGroupPresence, logAutomation, upsertGroupPresence, type GroupPresenceRow } from "@/lib/supabaseAdmin";
+import {
+  getAppSetting,
+  getGroupPresence,
+  logAutomation,
+  setAppSetting,
+  upsertGroupPresence,
+  type GroupPresenceRow,
+} from "@/lib/supabaseAdmin";
 
 const SOURCE = "whatsapp-groups";
 
@@ -74,8 +81,52 @@ export const NOT_ATTENDED_LABEL = "לא הגיע";
 const FINAL_CHECK_HOUR = 21;
 const ACTIVE_HOURS = { from: 8, to: 21 };
 
-export function isWhatsappGroupsEnabled(): boolean {
-  return process.env.WHATSAPP_GROUPS_MODE?.trim().toLowerCase() === "on" && isGreenApiConfigured();
+// ─── מתג: כבוי / בדיקה / פעיל ─────────────────────────────────────────────
+// נשמר בסופאבייס (app_settings.whatsapp_groups) ומשתנה בכפתור במסך "קבוצות וואטסאפ".
+//   off  — האפליקציה לא נוגעת בוואטסאפ; Make עובד כרגיל.
+//   test — רק הזמנות שברשימת הבדיקה מטופלות מהאפליקציה; כל השאר ב-Make.
+//   on   — האפליקציה מטפלת בכל ההזמנות; תרחישי Make של הקבוצות כבויים.
+// WHATSAPP_GROUPS_MODE=disabled ב-Vercel הוא מתג חירום שגובר על הכל.
+
+export type GroupsMode = "off" | "test" | "on";
+export interface GroupsSettings {
+  mode: GroupsMode;
+  testOrderIds: string[];
+}
+const SETTINGS_KEY = "whatsapp_groups";
+let settingsCache: { at: number; value: GroupsSettings } | null = null;
+
+export async function getGroupsSettings(fresh = false): Promise<GroupsSettings> {
+  const off: GroupsSettings = { mode: "off", testOrderIds: [] };
+  if (process.env.WHATSAPP_GROUPS_MODE?.trim().toLowerCase() === "disabled") return off;
+  if (!isGreenApiConfigured()) return off;
+  if (!fresh && settingsCache && Date.now() - settingsCache.at < 15000) return settingsCache.value;
+  try {
+    const raw = await getAppSetting<Partial<GroupsSettings>>(SETTINGS_KEY);
+    const mode: GroupsMode = raw?.mode === "on" || raw?.mode === "test" ? raw.mode : "off";
+    const value = { mode, testOrderIds: (raw?.testOrderIds ?? []).map(String).filter((id) => /^\d+$/.test(id)) };
+    settingsCache = { at: Date.now(), value };
+    return value;
+  } catch (err) {
+    console.error("[whatsapp-groups] settings read failed — treating as off", err);
+    return off;
+  }
+}
+
+export async function saveGroupsSettings(value: GroupsSettings, updatedBy: string): Promise<void> {
+  await setAppSetting(SETTINGS_KEY, value, updatedBy);
+  settingsCache = { at: Date.now(), value };
+}
+
+/** האם האפליקציה (ולא Make) מטפלת בוואטסאפ של ההזמנה הזו. */
+export async function isGroupsActiveForOrder(orderId: string): Promise<boolean> {
+  const s = await getGroupsSettings();
+  return s.mode === "on" || (s.mode === "test" && s.testOrderIds.includes(String(orderId)));
+}
+
+/** להצגת התגיות במסך הניהול: כל מצב חוץ מכבוי. */
+export async function isGroupsUiEnabled(): Promise<boolean> {
+  return (await getGroupsSettings()).mode !== "off";
 }
 
 // ─── זמן ישראל ─────────────────────────────────────────────────────────────
@@ -326,7 +377,7 @@ async function ensureGroup(order: GroupOrder): Promise<{ groupId: string; link: 
 
 /** אישור מועמדות או שיבוץ ידני. לא זורק: כשל נרשם בלוג, והשיבוץ עצמו כבר נשמר. */
 export async function handleCandidacyApproved(orderId: string, subitemId: string): Promise<void> {
-  if (!isWhatsappGroupsEnabled()) return;
+  if (!(await isGroupsActiveForOrder(orderId))) return;
   try {
     const order = await getGroupOrder(orderId);
     const sub = order?.subitems.find((s) => s.id === subitemId);
@@ -370,7 +421,7 @@ export async function handleCandidacyApproved(orderId: string, subitemId: string
 
 /** דחיית מועמדות: הודעת דחייה, והוצאה מהקבוצה אם הוא שם. */
 export async function handleCandidacyRejected(orderId: string, subitemId: string): Promise<void> {
-  if (!isWhatsappGroupsEnabled()) return;
+  if (!(await isGroupsActiveForOrder(orderId))) return;
   try {
     const order = await getGroupOrder(orderId);
     const sub = order?.subitems.find((s) => s.id === subitemId);
@@ -387,7 +438,7 @@ export async function handleCandidacyRejected(orderId: string, subitemId: string
 
 /** ביטול רישום על ידי מנהל: הוצאה מהקבוצה, בלי הודעה (הביטול נעשה מול המנהל). */
 export async function handleRegistrationCancelled(orderId: string, subitemId: string): Promise<void> {
-  if (!isWhatsappGroupsEnabled()) return;
+  if (!(await isGroupsActiveForOrder(orderId))) return;
   try {
     const order = await getGroupOrder(orderId);
     const sub = order?.subitems.find((s) => s.id === subitemId);
@@ -425,21 +476,27 @@ export interface OrderSyncResult {
   inGroupNotApproved: number;
   attendanceMarked: number;
   statusChanges: number;
+  /** dryRun: מה היה משתנה */
+  planned?: string[];
   error?: string;
 }
 
-/** בודק הזמנה אחת מול הקבוצה שלה. לא זורק. */
-export async function syncOrderGroup(orderId: string, now = new Date()): Promise<OrderSyncResult> {
+/** בודק הזמנה אחת מול הקבוצה שלה. לא זורק. dryRun: רק מחשב מה היה משתנה, בלי לכתוב כלום. */
+export async function syncOrderGroup(
+  orderId: string,
+  opts: { now?: Date; dryRun?: boolean } = {}
+): Promise<OrderSyncResult> {
   const order = await getGroupOrder(orderId).catch(() => null);
   if (!order) {
     return { orderId, date: "", approved: 0, inGroup: 0, notInGroup: 0, inGroupNotApproved: 0, attendanceMarked: 0, statusChanges: 0, error: "הזמנה לא נמצאה" };
   }
-  return syncLoadedOrder(order, now);
+  return syncLoadedOrder(order, opts.now ?? new Date(), opts.dryRun ?? false);
 }
 
-async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncResult> {
+async function syncLoadedOrder(order: GroupOrder, now: Date, dryRun = false): Promise<OrderSyncResult> {
   const result: OrderSyncResult = {
-    orderId: order.id, orderName: order.name,
+    orderId: order.id,
+    orderName: order.name,
     date: order.date,
     approved: 0,
     inGroup: 0,
@@ -447,7 +504,9 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
     inGroupNotApproved: 0,
     attendanceMarked: 0,
     statusChanges: 0,
+    ...(dryRun ? { planned: [] as string[] } : {}),
   };
+  const plan = (line: string) => result.planned?.push(line);
   if (!order.groupId) {
     result.error = "אין קבוצה להזמנה";
     return result;
@@ -471,12 +530,16 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
       const cancelled = sub.attendance !== "" && sub.attendance !== "מאושר" && sub.attendance !== "נדחה";
 
       if (!sub.candidacyApproved || cancelled) {
-        if (inGroup) result.inGroupNotApproved++;
+        if (inGroup) {
+          result.inGroupNotApproved++;
+          plan(`${sub.name}: בקבוצה בלי מועמדות מאושרת (לא מוציאים אוטומטית)`);
+        }
         continue;
       }
       result.approved++;
       if (inGroup) result.inGroup++;
       else result.notInGroup++;
+      if (!phone) plan(`${sub.name}: אין מספר טלפון תקין לאומן`);
 
       // סטטוס הקבוצה ברישום
       let nextStatus: string | null = null;
@@ -485,7 +548,8 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
         nextStatus = GROUP_STATUS.NOT_IN;
       }
       if (nextStatus) {
-        await setGroupStatus(sub.id, nextStatus);
+        if (dryRun) plan(`${sub.name}: "${sub.groupStatus || "ריק"}" ← "${nextStatus}"`);
+        else await setGroupStatus(sub.id, nextStatus);
         result.statusChanges++;
       }
 
@@ -500,14 +564,19 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
       if ((isEveningCheck || isLateFallback) && !attendanceMarked && sub.attendance === "") {
         if (checkedOnEventDay) {
           const label = seenOnEventDay ? ATTENDED_LABEL : NOT_ATTENDED_LABEL;
-          await changeColumns(BOARDS.SUBITEMS, sub.id, { [SUB_ATTENDANCE_COL]: { label } });
+          if (dryRun) {
+            plan(`${sub.name}: אישור הגעה ← "${label}"`);
+          } else {
+            await changeColumns(BOARDS.SUBITEMS, sub.id, { [SUB_ATTENDANCE_COL]: { label } });
+            await logAutomation({ source: SOURCE, action: "attendance", orderId: order.id, orderName: order.name, artistName: sub.name, subitemId: sub.id, artistId: sub.artistId, phone, groupId: order.groupId, details: { label, inGroupOnEventEvening: seenOnEventDay, fallback: !isEveningCheck } });
+          }
           attendanceMarked = label;
           result.attendanceMarked++;
-          await logAutomation({ source: SOURCE, action: "attendance", orderId: order.id, orderName: order.name, artistName: sub.name, subitemId: sub.id, artistId: sub.artistId, phone, groupId: order.groupId, details: { label, inGroupOnEventEvening: seenOnEventDay, fallback: !isEveningCheck } });
         } else {
           // לא נבדק ביום האירוע (למשל המערכת הופעלה אחריו) — לא מנחשים, משאירים למנהל
           attendanceMarked = "skipped";
-          await logAutomation({ source: SOURCE, action: "attendance", ok: false, orderId: order.id, orderName: order.name, artistName: sub.name, subitemId: sub.id, error: "לא הייתה בדיקה ביום האירוע" });
+          if (dryRun) plan(`${sub.name}: אישור הגעה לא יסומן (לא הייתה בדיקה ביום האירוע)`);
+          else await logAutomation({ source: SOURCE, action: "attendance", ok: false, orderId: order.id, orderName: order.name, artistName: sub.name, subitemId: sub.id, error: "לא הייתה בדיקה ביום האירוע" });
         }
       }
 
@@ -528,6 +597,10 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
       });
     }
 
+    if (dryRun) {
+      plan(`ספירה בהזמנה ← ${result.inGroup}`);
+      return result;
+    }
     await upsertGroupPresence(rows);
     await changeColumns(BOARDS.ORDERS, order.id, {
       [ORDER_GROUP_COUNT_COL]: String(result.inGroup),
@@ -536,13 +609,17 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
     await logAutomation({ source: SOURCE, action: "check", orderId: order.id, orderName: order.name, groupId: order.groupId, details: { ...result } });
   } catch (err) {
     result.error = String(err);
-    await logAutomation({ source: SOURCE, action: "check", ok: false, orderId: order.id, orderName: order.name, groupId: order.groupId, error: String(err) });
+    if (!dryRun) {
+      await logAutomation({ source: SOURCE, action: "check", ok: false, orderId: order.id, orderName: order.name, groupId: order.groupId, error: String(err) });
+    }
   }
   return result;
 }
 
 export interface ScheduledSyncResult {
   skipped?: string;
+  mode?: GroupsMode;
+  dryRun?: boolean;
   today?: string;
   hour?: number;
   orders: OrderSyncResult[];
@@ -550,20 +627,35 @@ export interface ScheduledSyncResult {
 
 /**
  * הבדיקה המתוזמנת: אירועים מלפני יומיים (השלמת אישור הגעה) ועד שבוע קדימה.
- * רצה רק בשעות היום (08:00–21:59) אלא אם force.
+ * פעיל → כל ההזמנות בטווח; בדיקה → רק הזמנות הבדיקה; כבוי → כלום.
+ * רצה רק בשעות היום (08:00–21:59) אלא אם force. dryRun עובד בכל מצב ולא כותב כלום.
  */
-export async function runScheduledSync(opts: { force?: boolean; now?: Date } = {}): Promise<ScheduledSyncResult> {
-  if (!isWhatsappGroupsEnabled()) return { skipped: "WHATSAPP_GROUPS_MODE כבוי", orders: [] };
+export async function runScheduledSync(
+  opts: { force?: boolean; now?: Date; dryRun?: boolean } = {}
+): Promise<ScheduledSyncResult> {
+  const dryRun = opts.dryRun ?? false;
+  const settings = await getGroupsSettings(true);
+  if (!dryRun && settings.mode === "off") return { skipped: "המתג כבוי", mode: settings.mode, orders: [] };
+  if (!isGreenApiConfigured()) return { skipped: "Green API לא מוגדר", mode: settings.mode, orders: [] };
   const now = opts.now ?? new Date();
   const { date: today, hour } = israelNow(now);
-  if (!opts.force && (hour < ACTIVE_HOURS.from || hour > ACTIVE_HOURS.to)) {
-    return { skipped: "מחוץ לשעות היום", today, hour, orders: [] };
+  if (!dryRun && !opts.force && (hour < ACTIVE_HOURS.from || hour > ACTIVE_HOURS.to)) {
+    return { skipped: "מחוץ לשעות היום", mode: settings.mode, today, hour, orders: [] };
   }
-  const orders = await getGroupOrdersByDateRange(addDays(today, -2), addDays(today, 7));
+
+  let orders: GroupOrder[];
+  if (!dryRun && settings.mode === "test") {
+    orders = (await Promise.all(settings.testOrderIds.map((id) => getGroupOrder(id).catch(() => null)))).filter(
+      (o): o is GroupOrder => Boolean(o)
+    );
+  } else {
+    orders = await getGroupOrdersByDateRange(addDays(today, -2), addDays(today, 7));
+  }
+
   const results: OrderSyncResult[] = [];
   for (const order of orders) {
     if (!order.groupId) continue;
-    results.push(await syncLoadedOrder(order, now));
+    results.push(await syncLoadedOrder(order, now, dryRun));
   }
-  return { today, hour, orders: results };
+  return { mode: settings.mode, dryRun, today, hour, orders: results };
 }

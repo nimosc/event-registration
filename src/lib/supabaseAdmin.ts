@@ -106,3 +106,23 @@ export async function upsertGroupPresence(rows: Partial<GroupPresenceRow>[]): Pr
   });
   if (!res.ok) throw new Error(`group_presence upsert failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
 }
+
+// ─── הגדרות זמן ריצה (app_settings) ────────────────────────────────────────
+
+export async function getAppSetting<T>(key: string): Promise<T | null> {
+  if (!isSupabaseConfigured()) return null;
+  const res = await rest(`app_settings?key=eq.${encodeURIComponent(key)}&select=value`);
+  if (!res.ok) throw new Error(`app_settings read failed: ${res.status}`);
+  const rows = (await res.json()) as { value: T }[];
+  return rows[0]?.value ?? null;
+}
+
+export async function setAppSetting(key: string, value: unknown, updatedBy: string): Promise<void> {
+  if (!isSupabaseConfigured()) throw new Error("סופאבייס לא מוגדר");
+  const res = await rest("app_settings?on_conflict=key", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates,return=minimal",
+    body: JSON.stringify({ key, value, updated_by: updatedBy, updated_at: new Date().toISOString() }),
+  });
+  if (!res.ok) throw new Error(`app_settings write failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
+}
