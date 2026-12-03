@@ -1068,7 +1068,7 @@ export async function getAllOrders(): Promise<MondayItem[]> {
     items {
       id
       name
-      column_values(ids: ["date_mm18mqn2", "color_mm18ej76", "text_mm1894y7", "numeric_mm185aw7", "numeric_mm18d914", "${ODT_REQUIRED_COLUMN_ID}", "${ODT_ASSIGNED_COLUMN_ID}", "${ORDER_ACTIVITY_HOURS_COLUMN_ID}"]) {
+      column_values(ids: ["date_mm18mqn2", "color_mm18ej76", "text_mm1894y7", "numeric_mm185aw7", "numeric_mm18d914", "${ODT_REQUIRED_COLUMN_ID}", "${ODT_ASSIGNED_COLUMN_ID}", "${ORDER_ACTIVITY_HOURS_COLUMN_ID}", "text_mm19b9b4", "numeric_mm2m1j11"]) {
         id
         text
         value
@@ -1076,7 +1076,7 @@ export async function getAllOrders(): Promise<MondayItem[]> {
       subitems {
         id
         name
-        column_values(ids: ["board_relation_mm18r4da", "dropdown_mm18519p", "color_mm18bjdk", "${CANDIDACY_STATUS_COLUMN_ID}", "${SUBITEM_ROLE_COLUMN_ID}", "${SUBITEM_ARTIST_TYPE_COLUMN_ID}", "color_mm3pd8vf", "${SUBITEM_INVOICE_RELATION_COLUMN_ID}"]) {
+        column_values(ids: ["board_relation_mm18r4da", "dropdown_mm18519p", "color_mm18bjdk", "${CANDIDACY_STATUS_COLUMN_ID}", "${SUBITEM_ROLE_COLUMN_ID}", "${SUBITEM_ARTIST_TYPE_COLUMN_ID}", "color_mm3pd8vf", "${SUBITEM_INVOICE_RELATION_COLUMN_ID}", "color_mm19ft6c"]) {
           ${MONDAY_COLUMN_VALUE_FIELDS}
         }
       }
@@ -1147,6 +1147,8 @@ export interface AdminOrderSubitem {
   candidacyStatus: string;
   hasCandidacyDateConflict?: boolean;
   candidacyDateConflictMessage?: string;
+  /** "נמצא בקבוצה?" — סטטוס קבוצת הוואטסאפ */
+  groupStatus?: string;
 }
 
 export interface AdminOrderDto {
@@ -1164,6 +1166,9 @@ export interface AdminOrderDto {
   /** ODT שנרשמו — ספירה מ-subitems */
   odtRegisteredCount: number;
   spotsRemaining: number;
+  /** "כמה נמצאים בקבוצה" — מתעדכן בבדיקת הקבוצות */
+  groupMemberCount?: number | null;
+  hasWhatsappGroup?: boolean;
   subitems: AdminOrderSubitem[];
 }
 
@@ -1288,7 +1293,15 @@ export async function getAllOrdersWithCandidacyDateConflicts(): Promise<AdminOrd
   const { byId: artistTypeById, byName: artistTypeByName } = buildArtistTypeMaps(artists);
   const orders = items.map((item) => mapMondayOrderItemToAdminOrder(item));
   const withFlags = withCandidacyDateConflictFlags(orders);
-  const withTypes = withFlags.map((order) => ({
+  return withFlags.map((order) => fillSubitemArtistTypes(order, artistTypeById, artistTypeByName));
+}
+
+function fillSubitemArtistTypes(
+  order: AdminOrderDto,
+  artistTypeById: Map<string, string>,
+  artistTypeByName: Map<string, string>
+): AdminOrderDto {
+  return {
     ...order,
     subitems: order.subitems.map((sub) => {
       if (sub.artistType) return sub;
@@ -1299,8 +1312,18 @@ export async function getAllOrdersWithCandidacyDateConflicts(): Promise<AdminOrd
       const byName = nameKey ? artistTypeByName.get(nameKey) : undefined;
       return { ...sub, artistType: byId ?? byName ?? "" };
     }),
-  }));
-  return withTypes;
+  };
+}
+
+/**
+ * הזמנה אחת לממשק הניהול, באותה צורה כמו ב-getAllOrdersWithCandidacyDateConflicts
+ * (כולל השלמת סוג האומן). דגלי התנגשות התאריכים מחושבים מחדש בצד הלקוח מול שאר ההזמנות.
+ */
+export async function getAdminOrderWithArtistTypes(orderId: string): Promise<AdminOrderDto | null> {
+  const [order, artists] = await Promise.all([getOrderAdminSnapshotById(orderId), getAllArtists()]);
+  if (!order) return null;
+  const { byId, byName } = buildArtistTypeMaps(artists);
+  return fillSubitemArtistTypes(order, byId, byName);
 }
 
 export async function getCandidacyDateConflictForSubitem(
@@ -1357,6 +1380,7 @@ export function mapMondayOrderItemToAdminOrder(item: MondayItem): AdminOrderDto 
       artistType: registrationRoleToArtistType(registrationRole),
       attendanceStatus: mapMondayAttendanceToInternal(attendanceCol?.text || ""),
       candidacyStatus: mapMondayCandidacyToInternal(candidacyCol?.text || ""),
+      groupStatus: (sub.column_values.find((cv) => cv.id === "color_mm19ft6c")?.text || "").trim(),
     };
   });
 
@@ -1375,17 +1399,22 @@ export function mapMondayOrderItemToAdminOrder(item: MondayItem): AdminOrderDto 
     assignedCount: registered.artist,
     odtRegisteredCount: registered.odt,
     spotsRemaining: Math.max(0, requiredCount - approvedArtist),
+    groupMemberCount: (() => {
+      const t = getColumnValue(item, "numeric_mm2m1j11")?.text;
+      return t ? parseFloat(t) : null;
+    })(),
+    hasWhatsappGroup: Boolean((getColumnValue(item, "text_mm19b9b4")?.text || "").trim()),
     subitems,
   };
 }
 
-const ADMIN_ORDER_ITEM_COLUMNS = `column_values(ids: ["date_mm18mqn2", "color_mm18ej76", "text_mm1894y7", "numeric_mm185aw7", "numeric_mm18d914", "${ODT_REQUIRED_COLUMN_ID}", "${ORDER_ACTIVITY_HOURS_COLUMN_ID}"]) {
+const ADMIN_ORDER_ITEM_COLUMNS = `column_values(ids: ["date_mm18mqn2", "color_mm18ej76", "text_mm1894y7", "numeric_mm185aw7", "numeric_mm18d914", "${ODT_REQUIRED_COLUMN_ID}", "${ORDER_ACTIVITY_HOURS_COLUMN_ID}", "text_mm19b9b4", "numeric_mm2m1j11"]) {
           id
           text
           value
         }`;
 
-const ADMIN_ORDER_SUBITEM_COLUMNS = `column_values(ids: ["board_relation_mm18r4da", "dropdown_mm18519p", "color_mm18bjdk", "${CANDIDACY_STATUS_COLUMN_ID}", "${SUBITEM_ROLE_COLUMN_ID}", "${SUBITEM_ARTIST_TYPE_COLUMN_ID}"]) {
+const ADMIN_ORDER_SUBITEM_COLUMNS = `column_values(ids: ["board_relation_mm18r4da", "dropdown_mm18519p", "color_mm18bjdk", "${CANDIDACY_STATUS_COLUMN_ID}", "${SUBITEM_ROLE_COLUMN_ID}", "${SUBITEM_ARTIST_TYPE_COLUMN_ID}", "color_mm19ft6c"]) {
             id
             text
             value

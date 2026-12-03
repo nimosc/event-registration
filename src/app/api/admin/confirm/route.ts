@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import {
   updateAttendanceConfirmation,
   updateCandidacyConfirmation,
@@ -9,6 +9,12 @@ import {
 import { getSession, isAdmin } from "@/lib/auth";
 import { postJsonWebhookOrLog } from "@/lib/webhook";
 import { CANCELLATION_LABELS, isCancellationTier } from "@/lib/cancellation";
+import {
+  handleCandidacyApproved,
+  handleCandidacyRejected,
+  handleRegistrationCancelled,
+  isWhatsappGroupsEnabled,
+} from "@/lib/whatsappGroups";
 
 export async function PATCH(request: NextRequest) {
   try {
@@ -47,6 +53,8 @@ export async function PATCH(request: NextRequest) {
       const label = CANCELLATION_LABELS[tier];
       await updateAttendanceConfirmation(subitemId, label);
       console.log(`[admin/confirm] cancellation by ${session.name}: order ${orderId}, subitem ${subitemId} → ${label}`);
+      // ביטול רישום על ידי מנהל → הוצאה מקבוצת הוואטסאפ (אחרי התשובה, לא מעכב את המסך)
+      if (isWhatsappGroupsEnabled()) after(() => handleRegistrationCancelled(orderId, subitemId));
       return NextResponse.json({ success: true, mode, label });
     }
 
@@ -79,6 +87,16 @@ export async function PATCH(request: NextRequest) {
       }
 
       await updateCandidacyConfirmation(subitemId, internalLabel);
+
+      // מצב קבוצות פעיל: האפליקציה מטפלת בוואטסאפ בעצמה ולא שולחת ל-Make (אחרת שתי מערכות מוסיפות)
+      if (isWhatsappGroupsEnabled()) {
+        after(() =>
+          action === "confirm"
+            ? handleCandidacyApproved(orderId, subitemId)
+            : handleCandidacyRejected(orderId, subitemId)
+        );
+        return NextResponse.json({ success: true, mode, label: internalLabel });
+      }
 
       const orderDto = await getOrderAdminSnapshotById(orderId);
       if (orderDto) {

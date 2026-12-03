@@ -61,11 +61,16 @@ interface AdminOrder {
     candidacyStatus?: string;
     hasCandidacyDateConflict?: boolean;
     candidacyDateConflictMessage?: string;
+    groupStatus?: string;
   }[];
+  groupMemberCount?: number | null;
+  hasWhatsappGroup?: boolean;
 }
 
 interface AdminClientProps {
   user: SessionUser;
+  /** WHATSAPP_GROUPS_MODE=on: תגית קבוצה ליד כל אומן וכפתור "בדוק עכשיו" */
+  whatsappGroupsEnabled?: boolean;
 }
 
 function isOdtType(artistType: string | undefined): boolean {
@@ -419,8 +424,9 @@ function AssignArtistControls({
         setError(data.error || "שגיאה בשיבוץ");
         return;
       }
-      await onRefresh();
       setModalOpen(false);
+      // השיבוץ הצליח; כשל ברענון לא צריך להיראות כמו כשל בשיבוץ
+      await onRefresh().catch((err) => console.error("refresh after assign failed", err));
     } catch {
       setError("שגיאת רשת בשיבוץ");
     } finally {
@@ -631,8 +637,10 @@ function OrderAccordion({
   onRegistrationToggle,
   statusMode,
   onRefresh,
+  whatsappGroupsEnabled,
 }: {
   order: AdminOrder;
+  whatsappGroupsEnabled: boolean;
   onCancelRegistration: (orderId: string, subitemId: string, tier: CancellationTier) => Promise<void>;
   statusMode: "candidacy" | "arrival";
   onRefresh: () => Promise<void>;
@@ -647,6 +655,28 @@ function OrderAccordion({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [checkingGroup, setCheckingGroup] = useState(false);
+  const [groupCheckError, setGroupCheckError] = useState<string | null>(null);
+
+  async function handleCheckGroup() {
+    if (checkingGroup) return;
+    setCheckingGroup(true);
+    setGroupCheckError(null);
+    try {
+      const res = await fetch("/api/admin/whatsapp-groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `שגיאת שרת (${res.status})`);
+      await onRefresh();
+    } catch (err) {
+      setGroupCheckError(err instanceof Error ? err.message : "שגיאה בבדיקת הקבוצה");
+    } finally {
+      setCheckingGroup(false);
+    }
+  }
   const [togglingRegistration, setTogglingRegistration] = useState(false);
   const [confirmRegistrationToggle, setConfirmRegistrationToggle] = useState(false);
   const [cancelEventOpen, setCancelEventOpen] = useState(false);
@@ -741,7 +771,7 @@ function OrderAccordion({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `שגיאת שרת (${res.status})`);
       setCancelEventOpen(false);
-      await onRefresh();
+      await onRefresh().catch((err) => console.error("refresh after cancel-event failed", err));
     } catch (err) {
       alert(err instanceof Error ? err.message : "שגיאה בביטול האירוע");
     } finally {
@@ -779,7 +809,9 @@ function OrderAccordion({
       candidacyStatus: sub.candidacyStatus,
       hasCandidacyDateConflict: sub.hasCandidacyDateConflict,
       candidacyDateConflictMessage: sub.candidacyDateConflictMessage,
+      groupStatus: whatsappGroupsEnabled ? sub.groupStatus ?? "" : undefined,
     }));
+  const approvedForGroup = order.subitems.filter((s) => isCandidacyApproved(s.candidacyStatus)).length;
 
   const artistApplied = countRegisteredByRole(order.subitems, "אומן");
   const odtApplied = countRegisteredByRole(order.subitems, "ODT");
@@ -1013,6 +1045,22 @@ function OrderAccordion({
       {/* Registrants list */}
       {expanded && (
         <div className="border-t border-gray-100 px-5 py-3">
+          {whatsappGroupsEnabled && order.hasWhatsappGroup && (
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-3 py-2 rounded-xl bg-green-50 border border-green-100 text-sm">
+              <span className="text-green-800 font-medium">
+                קבוצת וואטסאפ: {order.groupMemberCount ?? "?"} מתוך {approvedForGroup} מאושרים בקבוצה
+              </span>
+              <button
+                type="button"
+                onClick={handleCheckGroup}
+                disabled={checkingGroup}
+                className="text-green-700 font-semibold hover:underline disabled:opacity-50"
+              >
+                {checkingGroup ? "בודק..." : "בדוק עכשיו"}
+              </button>
+              {groupCheckError && <span className="w-full text-xs text-red-600">{groupCheckError}</span>}
+            </div>
+          )}
           {statusMode === "candidacy" && (
             <AssignArtistControls
               orderId={order.id}
@@ -1315,7 +1363,7 @@ function recomputeCandidacyDateConflicts(orders: AdminOrder[]): AdminOrder[] {
   });
 }
 
-export default function AdminClient({ user }: AdminClientProps) {
+export default function AdminClient({ user, whatsappGroupsEnabled = false }: AdminClientProps) {
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1348,6 +1396,21 @@ export default function AdminClient({ user }: AdminClientProps) {
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
+
+  // רענון שקט של הזמנה אחת: מחליף רק אותה ברשימה, בלי שלד טעינה ובלי לסגור כרטיסים פתוחים
+  const refreshOrder = useCallback(async (orderId: string) => {
+    const res = await fetch(`/api/admin/orders?orderId=${encodeURIComponent(orderId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.order) {
+      throw new Error(data.error || "שגיאה ברענון ההזמנה");
+    }
+    setOrders((prev) =>
+      recomputeCandidacyDateConflicts(prev.map((o) => (o.id === orderId ? data.order : o)))
+    );
+  }, []);
+
+  // שלד הטעינה רק בטעינה הראשונה; רענון ידני משאיר את הרשימה במקומה
+  const initialLoading = loading && orders.length === 0;
 
   async function handleCancelRegistration(orderId: string, subitemId: string, tier: CancellationTier) {
     const res = await fetch("/api/admin/confirm", {
@@ -1487,7 +1550,7 @@ export default function AdminClient({ user }: AdminClientProps) {
             <div>
               <h1 className="text-2xl font-bold text-gray-900">{pageTitle}</h1>
               <p className="text-sm text-gray-500 mt-1">{pageSubtitle}</p>
-              {!loading && pendingCount > 0 && (
+              {!initialLoading && pendingCount > 0 && (
                 <p className="text-xs text-orange-600 mt-2 font-medium">
                   {pendingCount} הזמנות ממתינות לטיפול
                 </p>
@@ -1518,7 +1581,7 @@ export default function AdminClient({ user }: AdminClientProps) {
         </div>
 
         {/* Filters */}
-        {!loading && orders.length > 0 && (
+        {!initialLoading && orders.length > 0 && (
           <div className="mb-5 bg-white border border-gray-200 rounded-2xl p-4 space-y-3 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:justify-between">
               <SegmentedControl
@@ -1576,7 +1639,7 @@ export default function AdminClient({ user }: AdminClientProps) {
         )}
 
         {/* Orders list */}
-        {loading ? (
+        {initialLoading ? (
           <LoadingSkeleton />
         ) : filteredOrders.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -1623,7 +1686,8 @@ export default function AdminClient({ user }: AdminClientProps) {
                 onRegistrationToggle={handleRegistrationToggle}
                 onCancelRegistration={handleCancelRegistration}
                 statusMode={statusMode}
-                onRefresh={fetchOrders}
+                onRefresh={() => refreshOrder(order.id)}
+                whatsappGroupsEnabled={whatsappGroupsEnabled}
               />
             ))}
           </div>
