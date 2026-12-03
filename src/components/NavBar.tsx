@@ -99,6 +99,7 @@ export default function NavBar({ userName, userRole, userLocation, adminMode = "
     { href: "/admin", label: "אישור מועמדות", adminMode: "candidacy" as const },
     { href: "/admin?mode=arrival", label: "אישור הגעה", adminMode: "arrival" as const },
     { href: "/admin/reports/instructors", label: "דוח פעילות" },
+    { href: "/admin/whatsapp", label: "קבוצות וואטסאפ" },
   ];
   const artistLinks = [
     { href: "/orders", label: "הזמנות פתוחות" },

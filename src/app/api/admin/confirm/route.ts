@@ -13,7 +13,7 @@ import {
   handleCandidacyApproved,
   handleCandidacyRejected,
   handleRegistrationCancelled,
-  isWhatsappGroupsEnabled,
+  isGroupsActiveForOrder,
 } from "@/lib/whatsappGroups";
 
 export async function PATCH(request: NextRequest) {
@@ -54,7 +54,7 @@ export async function PATCH(request: NextRequest) {
       await updateAttendanceConfirmation(subitemId, label);
       console.log(`[admin/confirm] cancellation by ${session.name}: order ${orderId}, subitem ${subitemId} → ${label}`);
       // ביטול רישום על ידי מנהל → הוצאה מקבוצת הוואטסאפ (אחרי התשובה, לא מעכב את המסך)
-      if (isWhatsappGroupsEnabled()) after(() => handleRegistrationCancelled(orderId, subitemId));
+      if (await isGroupsActiveForOrder(orderId)) after(() => handleRegistrationCancelled(orderId, subitemId));
       return NextResponse.json({ success: true, mode, label });
     }
 
@@ -89,7 +89,7 @@ export async function PATCH(request: NextRequest) {
       await updateCandidacyConfirmation(subitemId, internalLabel);
 
       // מצב קבוצות פעיל: האפליקציה מטפלת בוואטסאפ בעצמה ולא שולחת ל-Make (אחרת שתי מערכות מוסיפות)
-      if (isWhatsappGroupsEnabled()) {
+      if (await isGroupsActiveForOrder(orderId)) {
         after(() =>
           action === "confirm"
             ? handleCandidacyApproved(orderId, subitemId)

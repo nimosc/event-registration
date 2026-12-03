@@ -22,8 +22,9 @@ Copy `.env.local.example` to `.env.local`:
 | `MONDAY_API_TOKEN` | ✅ | Monday.com API token (Profile → Developers → API) |
 | `JWT_SECRET` | ✅ | Random string for signing session cookies |
 | `NEXT_PUBLIC_URL` | — | Public base URL for absolute redirects |
-| `ADMIN_CANDIDACY_APPROVED_WEBHOOK_URL` | — | POST target when admin approves/rejects candidacy (not sent when WHATSAPP_GROUPS_MODE=on) |
-| `WHATSAPP_GROUPS_MODE` | — | `on` = the app manages event WhatsApp groups via Green API (turn off Make scenarios 5244361 + 5381642 at the same time) |
+| `ADMIN_CANDIDACY_APPROVED_WEBHOOK_URL` | — | POST target when admin approves/rejects candidacy (not sent for orders the WhatsApp groups switch covers) |
+| `WHATSAPP_GROUPS_MODE` | — | Only `disabled` means anything: hard lock that keeps groups off regardless of the admin switch. The real switch (off / test / on) lives in Supabase `app_settings.whatsapp_groups` and is changed from `/admin/whatsapp` |
+| `MAKE_API_TOKEN` / `MAKE_ZONE` | for groups | Make API (eu1). Switching to "on" stops Make scenarios 5244361 + 5381642 first (aborts if it can't); leaving "on" starts them again |
 | `GREEN_API_ID_INSTANCE` / `GREEN_API_TOKEN` | for groups | Green API instance (same one Make uses) |
 | `WHATSAPP_GROUP_ADMIN_PHONES` | for groups | Comma-separated phones made admins of new event groups |
 | `WHATSAPP_GROUP_PICTURE_URL` | — | Picture for new event groups |
@@ -98,10 +99,12 @@ Each page follows this split:
 | `/api/profile/location/options` | GET | ✅ | Available location dropdown options |
 | `/api/report-issue` | POST | ✅ | Submit a bug/issue to ISSUE_REPORTS board |
 | `/api/account-recovery` | POST | — | Phone-based recovery via Make.com webhook |
-| `/api/admin/whatsapp-groups` | POST | Admin | "בדוק עכשיו": sync one order with its WhatsApp group |
+| `/api/admin/whatsapp-groups` | POST | Admin | "בדוק עכשיו": sync one order with its WhatsApp group (`dryRun` allowed in any mode) |
+| `/api/admin/whatsapp-groups/mode` | GET/POST | Admin | Read / change the groups switch (off / test + order ids / on with confirm "הפעל") |
+| `/api/admin/whatsapp-groups/dry-run` | POST | Admin | Read-only run over the week's events: what would change, writes nothing |
 | `/api/cron/whatsapp-groups` | GET | Bearer | Hourly group sync + automatic attendance (in the group at the 21:00 check on the event evening; leaving afterwards does not matter) |
 
-**WhatsApp groups** (`src/lib/whatsappGroups.ts`, behind `WHATSAPP_GROUPS_MODE`): approve/manual assign → add to the order's group (create if missing) and always send a private message with the group link ("make sure you're in" when added, "join here" when blocked); reject → rejection message + remove; admin cancel → remove. Group status lives in subitem `color_mm19ft6c`, count in order `numeric_mm2m1j11`. Every action is logged to Supabase `automation_log`, viewable at the Netlify site in `automation-dashboard/`.
+**WhatsApp groups** (`src/lib/whatsappGroups.ts`, behind the switch on `/admin/whatsapp`: off = Make handles groups; test = the app handles only the listed orders; on = the app handles all and Make's group scenarios are off): approve/manual assign → add to the order's group (create if missing) and always send a private message with the group link ("make sure you're in" when added, "join here" when blocked); reject → rejection message + remove; admin cancel → remove. Group status lives in subitem `color_mm19ft6c`, count in order `numeric_mm2m1j11`. Every action is logged to Supabase `automation_log`, viewable at the Netlify site in `automation-dashboard/`.
 
 ### Registration & Assignment Flow
 

@@ -15,7 +15,7 @@ import {
 } from "@/lib/monday";
 import { getRegistrationRoles, parseRoleLabel, resolveRegistrationRole, type RegistrationRole } from "@/lib/roles";
 import { postJsonWebhookOrLog } from "@/lib/webhook";
-import { handleCandidacyApproved, isWhatsappGroupsEnabled } from "@/lib/whatsappGroups";
+import { handleCandidacyApproved, isGroupsActiveForOrder } from "@/lib/whatsappGroups";
 
 export async function POST(request: NextRequest) {
   try {
@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
     await updateCandidacyConfirmation(subitem.id, "מאושר");
 
     // מצב קבוצות פעיל: הוספה לקבוצה מהאפליקציה, בלי Make
-    if (isWhatsappGroupsEnabled()) {
+    if (await isGroupsActiveForOrder(orderId)) {
       after(() => handleCandidacyApproved(orderId, subitem.id));
       return NextResponse.json({ success: true, subitemId: subitem.id });
     }

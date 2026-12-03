@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSession, isAdmin } from "@/lib/auth";
 import AdminClient from "./AdminClient";
-import { isWhatsappGroupsEnabled } from "@/lib/whatsappGroups";
+import { isGroupsUiEnabled } from "@/lib/whatsappGroups";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ export default async function AdminPage() {
 
   return (
     <Suspense fallback={<div className="min-h-screen bg-gray-50" />}>
-      <AdminClient user={session} whatsappGroupsEnabled={isWhatsappGroupsEnabled()} />
+      <AdminClient user={session} whatsappGroupsEnabled={await isGroupsUiEnabled()} />
     </Suspense>
   );
 }
