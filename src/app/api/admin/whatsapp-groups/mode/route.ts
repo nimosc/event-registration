@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession, isAdmin } from "@/lib/auth";
+import { getSession } from "@/lib/auth";
+import { canManageGroupsSwitch } from "@/lib/groupsSwitchAccess";
 import { getGroupsSettings, saveGroupsSettings, type GroupsMode } from "@/lib/whatsappGroups";
 import { getGroupScenarios, isMakeConfigured, setGroupScenariosActive, type ScenarioState } from "@/lib/makeScenarios";
 import { isGreenApiConfigured } from "@/lib/greenApi";
@@ -20,7 +21,7 @@ async function readScenarios(): Promise<{ scenarios: ScenarioState[]; scenariosE
 async function requireAdmin() {
   const session = await getSession();
   if (!session) return { error: NextResponse.json({ error: "לא מורשה" }, { status: 401 }) };
-  if (!isAdmin(session.role)) return { error: NextResponse.json({ error: "גישה נדחתה" }, { status: 403 }) };
+  if (!canManageGroupsSwitch(session)) return { error: NextResponse.json({ error: "גישה נדחתה" }, { status: 403 }) };
   return { session };
 }
 

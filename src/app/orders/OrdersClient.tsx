@@ -349,7 +349,7 @@ export default function OrdersClient({ user }: OrdersClientProps) {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <NavBar userName={user.name} userRole={user.role} userLocation={user.location} />
+      <NavBar userName={user.name} userRole={user.role} userId={user.id} userLocation={user.location} />
 
       {/* Location setup modal */}
       {showLocationModal && (

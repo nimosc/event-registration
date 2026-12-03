@@ -349,7 +349,7 @@ export default function InstructorReportClient({ user }: { user: SessionUser }) 
 
   return (
     <div className="min-h-screen bg-slate-50" dir="rtl">
-      <NavBar userName={user.name} userRole={user.role} userLocation={user.location} />
+      <NavBar userName={user.name} userRole={user.role} userId={user.id} userLocation={user.location} />
 
       <main className="max-w-7xl mx-auto px-4 py-6 sm:py-8">
         {/* כותרת */}

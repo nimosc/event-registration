@@ -1541,7 +1541,7 @@ export default function AdminClient({ user, whatsappGroupsEnabled = false }: Adm
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <NavBar userName={user.name} userRole={user.role} adminMode={statusMode} />
+      <NavBar userName={user.name} userRole={user.role} userId={user.id} adminMode={statusMode} />
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
         {/* Header */}

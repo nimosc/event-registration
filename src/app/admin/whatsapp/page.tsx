@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
-import { getSession, isAdmin } from "@/lib/auth";
+import { getSession } from "@/lib/auth";
+import { canManageGroupsSwitch } from "@/lib/groupsSwitchAccess";
 import WhatsappGroupsClient from "./WhatsappGroupsClient";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +8,6 @@ export const dynamic = "force-dynamic";
 export default async function WhatsappGroupsPage() {
   const session = await getSession();
   if (!session) redirect("/");
-  if (!isAdmin(session.role)) redirect("/orders");
+  if (!canManageGroupsSwitch(session)) redirect("/admin");
   return <WhatsappGroupsClient user={session} />;
 }

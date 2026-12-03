@@ -6,15 +6,18 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import posthog from "posthog-js";
 import { canRegisterForEvents, isAdmin, type Role } from "@/lib/roles";
+import { canManageGroupsSwitch } from "@/lib/groupsSwitchAccess";
 
 interface NavBarProps {
   userName: string;
   userRole: Role;
+  /** מזהה המשתמש — קובע אם להציג את דף מתג הוואטסאפ */
+  userId?: string;
   userLocation?: string;
   adminMode?: "candidacy" | "arrival";
 }
 
-export default function NavBar({ userName, userRole, userLocation, adminMode = "candidacy" }: NavBarProps) {
+export default function NavBar({ userName, userRole, userId, userLocation, adminMode = "candidacy" }: NavBarProps) {
   const router = useRouter();
   const pathname = usePathname();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -99,7 +102,7 @@ export default function NavBar({ userName, userRole, userLocation, adminMode = "
     { href: "/admin", label: "אישור מועמדות", adminMode: "candidacy" as const },
     { href: "/admin?mode=arrival", label: "אישור הגעה", adminMode: "arrival" as const },
     { href: "/admin/reports/instructors", label: "דוח פעילות" },
-    { href: "/admin/whatsapp", label: "קבוצות וואטסאפ" },
+    ...(canManageGroupsSwitch({ id: userId, role: userRole }) ? [{ href: "/admin/whatsapp", label: "קבוצות וואטסאפ" }] : []),
   ];
   const artistLinks = [
     { href: "/orders", label: "הזמנות פתוחות" },
