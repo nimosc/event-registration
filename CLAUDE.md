@@ -100,8 +100,8 @@ Each page follows this split:
 | `/api/report-issue` | POST | ✅ | Submit a bug/issue to ISSUE_REPORTS board |
 | `/api/account-recovery` | POST | — | Phone-based recovery via Make.com webhook |
 | `/api/admin/whatsapp-groups` | POST | Admin | "בדוק עכשיו": sync one order with its WhatsApp group (`dryRun` allowed in any mode) |
-| `/api/admin/whatsapp-groups/mode` | GET/POST | Admin | Read / change the groups switch (off / test + order ids / on with confirm "הפעל") |
-| `/api/admin/whatsapp-groups/dry-run` | POST | Admin | Read-only run over the week's events: what would change, writes nothing |
+| `/api/admin/whatsapp-groups/mode` | GET/POST | Switch owner (`src/lib/groupsSwitchAccess.ts`) | Read / change the groups switch (off / test + order ids / on with confirm "הפעל") |
+| `/api/admin/whatsapp-groups/dry-run` | POST | Switch owner | Read-only run over the week's events: what would change, writes nothing |
 | `/api/cron/whatsapp-groups` | GET | Bearer | Hourly group sync + automatic attendance (in the group at the 21:00 check on the event evening; leaving afterwards does not matter) |
 
 **WhatsApp groups** (`src/lib/whatsappGroups.ts`, behind the switch on `/admin/whatsapp`: off = Make handles groups; test = the app handles only the listed orders; on = the app handles all and Make's group scenarios are off): approve/manual assign → add to the order's group (create if missing) and always send a private message with the group link ("make sure you're in" when added, "join here" when blocked); reject → rejection message + remove; admin cancel → remove. Group status lives in subitem `color_mm19ft6c`, count in order `numeric_mm2m1j11`. Every action is logged to Supabase `automation_log`, viewable at the Netlify site in `automation-dashboard/`.

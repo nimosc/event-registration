@@ -147,7 +147,7 @@ export default function WhatsappGroupsClient({ user }: { user: SessionUser }) {
 
   return (
     <div className="min-h-screen bg-gray-50" dir="rtl">
-      <NavBar userName={user.name} userRole={user.role} userLocation={user.location} />
+      <NavBar userName={user.name} userRole={user.role} userId={user.id} userLocation={user.location} />
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <h1 className="text-2xl font-bold text-gray-900">קבוצות וואטסאפ</h1>

@@ -186,7 +186,7 @@ export default function MyRegistrationsClient({ user }: MyRegistrationsClientPro
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <NavBar userName={user.name} userRole={user.role} userLocation={user.location} />
+      <NavBar userName={user.name} userRole={user.role} userId={user.id} userLocation={user.location} />
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
         <div className="mb-8">
