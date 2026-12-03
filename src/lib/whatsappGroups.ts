@@ -1,10 +1,11 @@
 /**
  * קבוצות הוואטסאפ של האירועים: האפליקציה מדברת ישירות עם Green API.
  *
- * - אישור מועמדות / שיבוץ ידני → הוספה לקבוצה (ויצירתה אם אין). נחסם → הודעה פרטית עם קישור.
+ * - אישור מועמדות / שיבוץ ידני → הוספה לקבוצה (ויצירתה אם אין), ותמיד הודעה פרטית עם הקישור:
+ *   נוסף → "צירפנו אותך, ודא/י שאת/ה בקבוצה"; נחסם → "הצטרפ/י דרך הקישור".
  * - דחיית מועמדות → הודעת דחייה והוצאה מהקבוצה. ביטול רישום על ידי מנהל → הוצאה מהקבוצה.
  * - בדיקה כל שעה בשעות היום: מי באמת בקבוצה, ספירה בהזמנה, ואישור הגעה אוטומטי:
- *   בקבוצה ביום האירוע וגם בבדיקה הקובעת (21:00 ביום שאחרי) → "הגיע", אחרת "לא הגיע".
+ *   בקבוצה בבדיקה של ערב האירוע (21:00) → "הגיע", אחרת "לא הגיע". יציאה אחרי האירוע לא משנה.
  *
  * הכל מאחורי WHATSAPP_GROUPS_MODE=on. כבוי → האפליקציה לא נוגעת בוואטסאפ ו-Make ממשיך כרגיל.
  * מאנדיי הוא מקור האמת לסטטוסים; סופאבייס שומר לוג ומצב עזר (group_presence).
@@ -69,7 +70,7 @@ export const GROUP_STATUS = {
 export const ATTENDED_LABEL = "הגיע";
 export const NOT_ATTENDED_LABEL = "לא הגיע";
 
-/** הבדיקה הקובעת לאישור הגעה: 21:00 שעון ישראל ביום שאחרי האירוע. */
+/** הבדיקה הקובעת לאישור הגעה: 21:00 שעון ישראל בערב האירוע. */
 const FINAL_CHECK_HOUR = 21;
 const ACTIVE_HOURS = { from: 8, to: 21 };
 
@@ -268,8 +269,8 @@ function eventLines(order: GroupOrder): string {
   return `📍 מיקום: ${order.location}\n📅 תאריך: ${formatDdMmYyyy(order.date)}\n🕐 שעה: ${order.hours}`;
 }
 
-function assignedAddedMessage(name: string, order: GroupOrder): string {
-  return `היי ${name} 👋\nשובצת לאירוע!\n${eventLines(order)}\nצירפנו אותך לקבוצת הוואטסאפ של האירוע. ההישארות בקבוצה מהווה אישור סופי להגעתך.\nבהצלחה! 🙏`;
+function assignedAddedMessage(name: string, order: GroupOrder, link: string): string {
+  return `היי ${name} 👋\nשובצת לאירוע!\n${eventLines(order)}\nצירפנו אותך לקבוצת הוואטסאפ של האירוע. אנא ודא/י שאת/ה בקבוצה, כדי שהמנהלים ידעו שאישרת את הגעתך.\nההימצאות בקבוצה מהווה אישור סופי.\nאם לא מצאת את הקבוצה, אפשר להצטרף כאן:\n${link}\nבהצלחה! 🙏`;
 }
 
 function assignedInviteMessage(name: string, order: GroupOrder, link: string): string {
@@ -348,7 +349,7 @@ export async function handleCandidacyApproved(orderId: string, subitemId: string
 
     if (added) {
       await setGroupStatus(subitemId, GROUP_STATUS.IN);
-      await sendMessage(phone, assignedAddedMessage(name, order));
+      await sendMessage(phone, assignedAddedMessage(name, order, link));
       await logAutomation({ source: SOURCE, action: "add", orderId, orderName: order.name, artistName: name, subitemId, artistId: sub.artistId, phone, groupId });
       return;
     }
@@ -454,8 +455,9 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
   try {
     const { date: today, hour } = israelNow(now);
     const isEventDay = today === order.date;
-    const isFinalCheck =
-      (today === addDays(order.date, 1) && hour >= FINAL_CHECK_HOUR) || today >= addDays(order.date, 2);
+    // הבדיקה הקובעת: ערב האירוע (21:00). אם היא התפספסה, משלימים ביומיים שאחרי לפי הבדיקה האחרונה ביום האירוע.
+    const isEveningCheck = isEventDay && hour >= FINAL_CHECK_HOUR;
+    const isLateFallback = today > order.date;
 
     const members = groupPhones(await getGroupData(order.groupId));
     const phones = await getArtistPhones(order.subitems.map((s) => s.artistId ?? ""));
@@ -489,17 +491,19 @@ async function syncLoadedOrder(order: GroupOrder, now: Date): Promise<OrderSyncR
 
       // מצב עזר לאישור הגעה
       const prev = presence.get(sub.id);
-      const seenOnEventDay = (prev?.seen_on_event_day ?? false) || (isEventDay && inGroup);
+      // seen_on_event_day = היה בקבוצה בבדיקה האחרונה של יום האירוע (נדרס בכל בדיקה באותו יום).
+      // יציאה מהקבוצה אחרי האירוע לא משנה את אישור ההגעה.
+      const seenOnEventDay = isEventDay ? inGroup : prev?.seen_on_event_day ?? false;
       const checkedOnEventDay = (prev?.checked_on_event_day ?? false) || isEventDay;
       let attendanceMarked = prev?.attendance_marked ?? null;
 
-      if (isFinalCheck && !attendanceMarked && sub.attendance === "") {
+      if ((isEveningCheck || isLateFallback) && !attendanceMarked && sub.attendance === "") {
         if (checkedOnEventDay) {
-          const label = seenOnEventDay && inGroup ? ATTENDED_LABEL : NOT_ATTENDED_LABEL;
+          const label = seenOnEventDay ? ATTENDED_LABEL : NOT_ATTENDED_LABEL;
           await changeColumns(BOARDS.SUBITEMS, sub.id, { [SUB_ATTENDANCE_COL]: { label } });
           attendanceMarked = label;
           result.attendanceMarked++;
-          await logAutomation({ source: SOURCE, action: "attendance", orderId: order.id, orderName: order.name, artistName: sub.name, subitemId: sub.id, artistId: sub.artistId, phone, groupId: order.groupId, details: { label, seenOnEventDay, inGroupAtFinal: inGroup } });
+          await logAutomation({ source: SOURCE, action: "attendance", orderId: order.id, orderName: order.name, artistName: sub.name, subitemId: sub.id, artistId: sub.artistId, phone, groupId: order.groupId, details: { label, inGroupOnEventEvening: seenOnEventDay, fallback: !isEveningCheck } });
         } else {
           // לא נבדק ביום האירוע (למשל המערכת הופעלה אחריו) — לא מנחשים, משאירים למנהל
           attendanceMarked = "skipped";

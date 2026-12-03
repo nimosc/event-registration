@@ -99,9 +99,9 @@ Each page follows this split:
 | `/api/report-issue` | POST | ✅ | Submit a bug/issue to ISSUE_REPORTS board |
 | `/api/account-recovery` | POST | — | Phone-based recovery via Make.com webhook |
 | `/api/admin/whatsapp-groups` | POST | Admin | "בדוק עכשיו": sync one order with its WhatsApp group |
-| `/api/cron/whatsapp-groups` | GET | Bearer | Hourly group sync + automatic attendance (in group on event day and at 21:00 the day after) |
+| `/api/cron/whatsapp-groups` | GET | Bearer | Hourly group sync + automatic attendance (in the group at the 21:00 check on the event evening; leaving afterwards does not matter) |
 
-**WhatsApp groups** (`src/lib/whatsappGroups.ts`, behind `WHATSAPP_GROUPS_MODE`): approve/manual assign → add to the order's group (create if missing), blocked → invite message with link; reject → rejection message + remove; admin cancel → remove. Group status lives in subitem `color_mm19ft6c`, count in order `numeric_mm2m1j11`. Every action is logged to Supabase `automation_log`, viewable at the Netlify site in `automation-dashboard/`.
+**WhatsApp groups** (`src/lib/whatsappGroups.ts`, behind `WHATSAPP_GROUPS_MODE`): approve/manual assign → add to the order's group (create if missing) and always send a private message with the group link ("make sure you're in" when added, "join here" when blocked); reject → rejection message + remove; admin cancel → remove. Group status lives in subitem `color_mm19ft6c`, count in order `numeric_mm2m1j11`. Every action is logged to Supabase `automation_log`, viewable at the Netlify site in `automation-dashboard/`.
 
 ### Registration & Assignment Flow
 
