@@ -52,7 +52,8 @@ export async function extractInvoiceData(file: File): Promise<ExtractedInvoiceDa
 
   const textBlock: TextBlockParam = {
     type: "text",
-    text: `You are analyzing an Israeli financial document. Extract the following fields:
+    text: `You are analyzing an Israeli financial document. It may be a photo that is rotated or sideways, and may be a handwritten page from a pre-printed receipt book (often bilingual Hebrew/English, e.g. "קבלה מס' / RECEIPT No."). Read it in its correct orientation.
+Extract the following fields:
 1. receiptNumber: the invoice/receipt number or ID
 2. amount: the total amount (as a number, no currency symbol)
 3. description: a short 1-sentence description of what the document is for (in Hebrew if the document is in Hebrew)
@@ -121,7 +122,9 @@ export function classifyDocument(
   const title = typeof documentTitle === "string" ? documentTitle.trim() : "";
 
   // "קבלה" בכותרת (כולל "חשבונית מס קבלה") → קבלה. נבדק ראשון.
-  if (title.includes("קבלה")) return "receipt";
+  // גם "RECEIPT" באנגלית: פנקסי קבלות דו-לשוניים ("קבלה מס' / RECEIPT No."),
+  // ובצילום עקום המודל לרוב קורא רק את השורה האנגלית.
+  if (title.includes("קבלה") || /receipt/i.test(title)) return "receipt";
 
   // כותרות מזוהות של בקשת תשלום.
   if (/חשבון\s*עסקה|חשבונית|דרישת\s*תשלום|הצעת\s*מחיר|פרופורמה|proforma|invoice/i.test(title)) {
