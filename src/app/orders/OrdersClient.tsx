@@ -182,6 +182,9 @@ export default function OrdersClient({ user }: OrdersClientProps) {
 
   useEffect(() => { fetchOrders(); }, [fetchOrders, lastRefresh]);
 
+  // שלד הטעינה רק בטעינה הראשונה; רענון ידני משאיר את הרשימה במקומה
+  const initialLoading = loading && orders.length === 0;
+
   useEffect(() => {
     if (!showLocationModal) return;
     if (artistLocationOptions.length > 0) return;
@@ -444,7 +447,7 @@ export default function OrdersClient({ user }: OrdersClientProps) {
           </div>
 
           {/* Stats row — single compact row for the active filter */}
-          {!loading && (
+          {!initialLoading && (
             <div className="grid grid-cols-6 gap-1.5 mt-5">
               <StatBadge
                 count={filteredOrders.length}
@@ -499,7 +502,7 @@ export default function OrdersClient({ user }: OrdersClientProps) {
         </div>
 
         {/* Filters row: month + location */}
-        {!loading && (availableMonths.length > 0 || availableLocations.length > 0) && (
+        {!initialLoading && (availableMonths.length > 0 || availableLocations.length > 0) && (
           <div className="mb-6 flex flex-col gap-3">
             {/* Month filter */}
             {availableMonths.length > 0 && (
@@ -586,7 +589,7 @@ export default function OrdersClient({ user }: OrdersClientProps) {
         )}
 
         {/* Content */}
-        {loading ? (
+        {initialLoading ? (
           <LoadingSkeleton />
         ) : filteredOrders.length === 0 ? (
           <EmptyState filtered={selectedMonth !== "all" || selectedLocation !== "all"} />

@@ -1,0 +1,29 @@
+name: Supabase Keep Alive
+
+# פרויקט סופאבייס בחבילה החינמית נעצר אחרי 7 ימים בלי פעילות.
+# הפעולה הזו שולחת שאילתת קריאה קטנה כל 3 ימים כדי שהפרויקט יישאר ער.
+
+on:
+  schedule:
+    # כל 3 ימים ב-06:00 UTC. הרבה בתוך חלון 7 הימים, כי GitHub לפעמים מאחר ריצות מתוזמנות.
+    - cron: '0 6 */3 * *'
+  workflow_dispatch: # הפעלה ידנית מלשונית Actions
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        run: |
+          echo "Pinging Supabase to keep the project alive..."
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/keep_alive?select=id&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}")
+          echo "Response code: $HTTP_CODE"
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "Supabase is alive."
+          else
+            echo "Unexpected response ($HTTP_CODE) from Supabase."
+            exit 1
+          fi

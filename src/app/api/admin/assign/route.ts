@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { getSession, isAdmin } from "@/lib/auth";
 import {
   createSubitem,
@@ -15,6 +15,7 @@ import {
 } from "@/lib/monday";
 import { getRegistrationRoles, parseRoleLabel, resolveRegistrationRole, type RegistrationRole } from "@/lib/roles";
 import { postJsonWebhookOrLog } from "@/lib/webhook";
+import { handleCandidacyApproved, isWhatsappGroupsEnabled } from "@/lib/whatsappGroups";
 
 export async function POST(request: NextRequest) {
   try {
@@ -83,6 +84,12 @@ export async function POST(request: NextRequest) {
     );
     // Mark candidacy as approved since this is an admin assignment.
     await updateCandidacyConfirmation(subitem.id, "מאושר");
+
+    // מצב קבוצות פעיל: הוספה לקבוצה מהאפליקציה, בלי Make
+    if (isWhatsappGroupsEnabled()) {
+      after(() => handleCandidacyApproved(orderId, subitem.id));
+      return NextResponse.json({ success: true, subitemId: subitem.id });
+    }
 
     const webhookUrl = process.env.ADMIN_CANDIDACY_APPROVED_WEBHOOK_URL?.trim();
     if (webhookUrl) {

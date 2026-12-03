@@ -18,6 +18,26 @@ export interface Registrant {
   candidacyStatus?: string;
   hasCandidacyDateConflict?: boolean;
   candidacyDateConflictMessage?: string;
+  /** סטטוס קבוצת הוואטסאפ; מוצג רק כשבדיקת הקבוצות פעילה */
+  groupStatus?: string;
+}
+
+const GROUP_STATUS_STYLE: Record<string, string> = {
+  "בקבוצה": "bg-green-50 text-green-700 border-green-200",
+  "הוזמן לקבוצה": "bg-orange-50 text-orange-700 border-orange-200",
+  "לא ניתן להוסיף": "bg-red-50 text-red-700 border-red-200",
+  "לא בקבוצה": "bg-red-50 text-red-700 border-red-200",
+  "הוצא מהקבוצה": "bg-gray-100 text-gray-600 border-gray-200",
+};
+
+function GroupStatusChip({ status }: { status: string }) {
+  const label = status === "נוסף לקבוצת הווצאפ" ? "נוסף לקבוצה (לא נבדק)" : status || "לא נבדק";
+  const style = GROUP_STATUS_STYLE[status] ?? "bg-gray-50 text-gray-500 border-gray-200";
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border mt-0.5 ${style}`}>
+      וואטסאפ: {label}
+    </span>
+  );
 }
 
 type StatusMode = "candidacy" | "arrival";
@@ -135,6 +155,9 @@ function RegistrantRow({ registrant, onAction, onCancel, statusMode }: Registran
             }`}>
               {registrant.artistType}
             </span>
+          )}
+          {registrant.groupStatus !== undefined && (
+            <span className="ms-1"><GroupStatusChip status={registrant.groupStatus} /></span>
           )}
         </div>
       </div>
